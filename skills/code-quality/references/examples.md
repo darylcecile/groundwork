@@ -3,6 +3,41 @@
 These examples illustrate decisions. Use the actual contract and conventions of
 the code you are changing.
 
+## Resolve decisions before a call
+
+This cleanup handler must log one selected error every time it runs: combine
+a truthy `failure` with `error` only when they are distinct; otherwise log
+`error`. Keep both the call count and conditional construction unchanged.
+
+```js
+// Before: the argument hides the decision about which error to log.
+logCleanup(
+  failure && failure !== error
+    ? new AggregateError(
+        [failure, error],
+        "Supervisor execution and terminal cleanup failed.",
+      )
+    : error,
+);
+
+// After: make each path visible before calling the logger.
+if (failure && failure !== error) {
+  const combinedError = new AggregateError(
+    [failure, error],
+    "Supervisor execution and terminal cleanup failed.",
+  );
+  logCleanup(combinedError);
+} else {
+  logCleanup(error);
+}
+```
+
+The repeated `logCleanup` call sites expose the two paths; only one executes.
+A named local keeps the constructed error readable without a new helper.
+If a handler's contract instead logs only when a distinct failure exists,
+keep the call inside that conditional and omit the `else`; adding an
+unconditional call would change behavior.
+
 ## Keep a direct sequence; extract when the boundary earns it
 
 A request handler reads a page size, applies the default only when the value is

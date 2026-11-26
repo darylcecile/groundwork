@@ -157,6 +157,27 @@ limited attempts and capped, jittered backoff; it does not set universal values.
 Stopping rather than retrying early when `Retry-After` exceeds the available
 time follows from combining the field's meaning with the caller's deadline.
 
+### Call-argument readability follow-up
+
+These reads supplement the original catalogue. The sources offer institutional
+practice and expert examples, not an empirical evaluation of ternaries in call
+arguments.
+
+| Reference | Read depth and relevance |
+| --- | --- |
+| [Google: Code-review complexity](https://google.github.io/eng-practices/review/reviewer/looking-for.html#complexity) | Complete substantive page. Complexity applies even to individual lines; code that cannot be understood quickly is harder to modify safely. |
+| [Google Python Style Guide §2.11](https://google.github.io/styleguide/pyguide.html#211-conditional-expressions) | Bounded: §2.11. Allows simple conditional expressions, notes that long ones hide the condition, and recommends a complete `if` statement for more complicated cases. This is Python-local practice. |
+| [Fowler: Extract Variable](https://refactoring.com/catalog/extractVariable.html) | Complete substantive catalogue entry. Replaces inline arithmetic with meaningful `basePrice`, `quantityDiscount`, and `shipping` values; an expert worked example. |
+| [Fowler: Beck Design Rules](https://martinfowler.com/bliki/BeckDesignRules.html) | Complete substantive article. Revealed intention takes priority over fewest elements; discusses the tension between duplication and clarity rather than treating either as an absolute. |
+
+The skill makes a stricter choice: resolve ternary decisions before calls to keep
+selection separate from invocation. This is a skill-level rule, not a ban
+published by these sources. Meaningful locals and a repeated simple call site
+can make branches easier to inspect; extraction earns its place by clarifying
+intent. Use explicit control flow for nontrivial branching, preserving which
+calls and constructions execute. Simple standalone named-value ternaries remain
+acceptable when clear.
+
 ## Skill authoring and evaluation
 
 The [Agent Skills specification](https://agentskills.io/specification),

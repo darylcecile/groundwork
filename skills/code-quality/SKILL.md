@@ -36,6 +36,15 @@ project workflow; scale investigation and verification to the consequences.
   names and useful intermediate values. Prefer a cohesive sequence to either a
   dense expression or a string of helpers that must all be read together. Keep
   temporary state local; avoid widening its lifetime to shorten a signature.
+- Do not put conditional (ternary) expressions inside function, method, or
+  constructor arguments. Resolve decisions before the call with a meaningfully
+  named local or clear `if`/`else`. Prefer a readable local or repeated simple
+  call site to hiding control flow in an argument. See the
+  [call-argument example](references/examples.md#resolve-decisions-before-a-call).
+- Use explicit control flow for nontrivial branching, including outside arguments.
+  Moving a long ternary into a `const`, IIFE, or helper just to hide it does not
+  make it clearer. A simple standalone ternary assigning a clearly named value
+  can stay when immediately readable.
 - For loops that should finish, show what ends them and how each pass advances
   or consumes a work budget. Prefer an explicit condition over `for (;;)` when
   it makes equivalent code clearer; keep a clear `break` or `return` when that
@@ -150,7 +159,8 @@ result; state the scope and any material verification gap.
 
 ## References
 
-- Open [worked examples](references/examples.md) when deciding whether to extract
-  a boundary, preserve an error, bound a retry, or test a subtle behavior change.
+- Open [worked examples](references/examples.md) when simplifying call arguments,
+  deciding whether to extract a boundary, preserving an error, bounding a retry,
+  or testing a subtle behavior change.
 - Open [research and tradeoffs](references/research.md) when maintaining or
   challenging this guidance, or when apparently conflicting advice needs context.
