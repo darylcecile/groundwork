@@ -45,6 +45,10 @@ Use the [`explain` skill](skills/explain/SKILL.md) for concise, friendly technic
 
 > Use explain to help me understand eventual consistency with a concrete example.
 
+Use the [`code-quality` skill](skills/code-quality/SKILL.md) to write, refactor, or review code with attention to correctness, readability, and what callers rely on.
+
+> Use code-quality to simplify this import path while preserving its existing failure behavior.
+
 Continue giving the agent tasks normally. For example: **“Make my theme selection survive restarting the application.”** The following concepts connect that request to a reviewable result.
 
 ## Behaviour Catalogue
