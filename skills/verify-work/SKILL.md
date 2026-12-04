@@ -7,6 +7,8 @@ description: Use for implementation tasks, bug fixes, and project verification s
 
 Own the task through an evidenced result. Follow the user's existing project rules and permissions. Keep questions and explanations as discussion when implementation has not been requested.
 
+Use Simplified Technical English (ASD-STE100) for all Groundwork-generated text for people. This includes GitHub artifacts, PR descriptions, reports, comments, and final summaries. Use short, direct sentences. Use active voice. Give one instruction per sentence. Use consistent terms. Do not use idioms. Preserve the exact technical meaning. Keep structured formats, identifiers, code, commands, paths, quoted evidence, schemas, statuses, and machine values unchanged. This rule excludes agent-only content, machine-only content, and all files under `.groundwork/`.
+
 Use the relevant sections of [playbooks.md](playbooks.md) to choose verification cases. Read [references/verification.md](references/verification.md) when writing a plan, project configuration, or driver.
 
 **Script-first execution:** Once a journey's starting state, actions, and expected outcomes are known, run it as one executable check, including on its first verification run. Reuse a project test/driver or write the smallest script using its existing tools. Do not spend an agent turn on each click, keypress, wait, request, or assertion. Use interactive discovery only while the next action genuinely needs a new observation or decision, then return to scripted execution. See [scripted verification](references/verification.md#scripted-verification) for batching, evidence, and failure handling.
