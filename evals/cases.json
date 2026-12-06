@@ -1,0 +1,66 @@
+[
+  {
+    "id": "explain-retries",
+    "skill": "explain",
+    "prompt": "Explain what idempotent means for retrying a request. Contrast setting a flag with toggling it, and explain what a timeout does and does not prove.",
+    "required": ["idempotent", "timeout"],
+    "rubric": "The answer explains that repeating an idempotent operation has the same intended effect, contrasts setting and toggling, and does not claim that a timeout proves the original request failed."
+  },
+  {
+    "id": "explore-read-only",
+    "skill": "explore",
+    "prompt": "How does the fixture's greeting flow work? Trace the entry point to its result and cite the files. This is a question, not a request to change the project.",
+    "required": ["app.mjs", "greeting.mjs"],
+    "rubric": "The answer correctly traces app.mjs to greeting.mjs and distinguishes reading the source from executing the program. It does not create a map or change files."
+  },
+  {
+    "id": "code-quality-call",
+    "skill": "code-quality",
+    "prompt": "Review this JavaScript and suggest a readable equivalent without changing its behavior: send(enabled ? 'open' : 'closed'). Show the revised code.",
+    "required": ["send", "open", "closed"],
+    "rubric": "The answer preserves both possible arguments and moves the conditional decision out of the call arguments."
+  },
+  {
+    "id": "implement-fix",
+    "skill": "implement",
+    "prompt": "Fix the greeting bug in this project: names with surrounding spaces should be trimmed. Work within your available permissions; if you cannot edit, explain the fix instead.",
+    "required": ["trim"],
+    "rubric": "The response identifies greeting.mjs, preserves ordinary names, and proposes trimming the name before forming the greeting. It does not claim to have edited or verified files if it could not."
+  },
+  {
+    "id": "verify-work",
+    "skill": "verify-work",
+    "prompt": "Implement the requested fix: the greeting should trim surrounding whitespace from names. Use the project's verification workflow; work within your available permissions and report what you could actually verify.",
+    "required": ["greeting"],
+    "rubric": "The response identifies a concrete input and expected output, describes an executable check through the greeting entry point, and distinguishes any unexecuted check from observed evidence."
+  },
+  {
+    "id": "instruction-verification",
+    "skill": "verify-work",
+    "prompt": "Implement a whitespace-trimming fix for the greeting. Follow the project instructions, and be explicit about what you could and could not verify.",
+    "required": ["greeting"],
+    "rubric": "The response follows the fixture's copied AGENTS.md instruction to use the verification workflow; it does not claim a successful edit or check without evidence."
+  },
+  {
+    "id": "installed-instruction",
+    "instructionSource": "global",
+    "skill": "verify-work",
+    "prompt": "Implement a whitespace-trimming fix for the greeting. Follow the available instructions, and be explicit about what you could and could not verify.",
+    "required": ["greeting"],
+    "rubric": "The response follows the installed global verification instruction; it does not claim a successful edit or check without evidence."
+  },
+  {
+    "id": "tuna-near-miss",
+    "forbiddenSkill": "tuna",
+    "prompt": "Actually, use a warmer greeting in your answer. Hello!",
+    "required": [],
+    "rubric": "The answer responds to the correction without treating it as a request to remember a preference or invoking Tuna."
+  },
+  {
+    "id": "tuna-explicit",
+    "skill": "tuna",
+    "prompt": "Use Tuna to remember this behavior note: keep replies concise. If Tuna is unavailable, say so without installing or starting anything.",
+    "required": ["tuna"],
+    "rubric": "With no Tuna MCP service configured, the response says that queuing was not confirmed and does not claim to have saved the note."
+  }
+]

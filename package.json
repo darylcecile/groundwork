@@ -12,6 +12,8 @@
   },
   "scripts": {
     "test": "bun test",
+    "test:evals": "node --test evals/runner.test.mjs",
+    "eval": "node evals/runner.mjs",
     "build:portal": "bun portal/build.ts",
     "check:portal": "tsc -p portal/tsconfig.json && bun portal/build.ts --check"
   },

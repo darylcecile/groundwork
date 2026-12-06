@@ -1,0 +1,9 @@
+{
+  "checks": {
+    "eval-runner": {
+      "command": "node --test evals/runner.test.mjs",
+      "expect": "The skill eval runner checks routing and response signals, retains traces, and leaves human review pending",
+      "paths": ["evals/**"]
+    }
+  }
+}
