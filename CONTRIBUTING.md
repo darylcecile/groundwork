@@ -23,6 +23,9 @@ Legacy CLI test fixtures disable automatic portal startup. Portal-specific tests
 
 ## Adding skills
 
+Use the [skill evaluation guide](.groundwork/guides/evaluate-skills.md) to run
+the offline runner checks and opt-in Copilot skill and instruction trials.
+
 Add `skills/<skill-name>/SKILL.md` with a matching lowercase kebab-case `name` and a description explaining when to use it. Keep its supporting references and scripts inside that directory. The package includes the whole `skills/` directory, and the installer discovers each skill automatically.
 
 Run `groundwork install` to register new skills locally. After the updated package is available, users run `groundwork update` to receive it and register the new skills. A linked development checkout uses its current source; the update command does not pull or replace local work.

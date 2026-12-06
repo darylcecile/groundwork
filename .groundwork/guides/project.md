@@ -18,3 +18,4 @@ Keep shared context and bounded journeys in `.groundwork/guides/` or subsystem m
 - [Update the installed package](update-the-installed-package.md#update-the-installed-package)
 - [Final PR verification](final-pr-verification.md#final-pr-verification)
 - [Environment and evidence](environment-and-evidence.md#environment-and-evidence)
+- [Evaluate skills and instructions](evaluate-skills.md#evaluate-skills-and-instructions)
