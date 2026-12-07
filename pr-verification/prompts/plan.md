@@ -2,6 +2,8 @@
 
 Read the supplied PR context, project instructions, relevant decisions, diff, behaviour guide, catalogue, and existing checks. Use the project's ADR location, falling back to `.groundwork/decisions/`. Produce a verification plan before the checks and behaviour-verification pass run.
 
+Use Simplified Technical English (ASD-STE100) for text intended for people. This includes `goal` and `requirements[].expect`, which appear in the published report. Use short, direct sentences. Use active voice. Give one instruction per sentence. Use consistent terms. Do not use idioms. Preserve the exact technical meaning. Keep structured formats, identifiers, code, commands, paths, quoted evidence, schemas, statuses, and machine values unchanged. This rule excludes agent-only content, machine-only content, and all files under `.groundwork/`.
+
 The runner has prepared project metadata before capturing source. Root `AGENTS.md` remains the instruction entry point; `.groundwork/VERIFY.md` is a small bootstrap to project context, with active guides under `.groundwork/guides/` and merged configuration in `.groundwork/verify.d/*.json`. Follow the converted guide links and use the supplied catalogue.
 
 Follow relevant subsystem-map links from the guide or catalogue and confirm their claims against the current source. Use them to identify entry points, affected callers, constraints, and verification gaps. A map's source findings are planning context, not runtime proof.
