@@ -23,7 +23,7 @@ Relevant journeys are [Adopt a project](../guides/adopt-a-project.md#adopt-a-pro
 | --- | --- |
 | [skills/verify-work/verify.mjs — `projectRoot`, `run`, `report`, `publishPR`, `viewPR`](../../skills/verify-work/verify.mjs) | Command dispatch, project discovery, guide/map reference checks, run identity, incremental result/record saves, explicit-run publication and read-only PR history presentation. |
 | [lib/migration.mjs — `prepareProject`](../../lib/migration.mjs) | Automatic preparation before command reads/source capture: config conversion, guide/link relocation, legacy-file cleanup and evidence migration. |
-| [lib/guide-migration.mjs — `planGuideMigration`, `rewriteMarkdown`](../../lib/guide-migration.mjs) | Structural guide conversion, active project context, bootstrap and relocated Markdown references. |
+| [lib/guide-migration.mjs — `planGuideMigration`, `rewriteMarkdown`](../../lib/guide-migration.mjs) | Structural guide conversion, active project context, bootstrap and relocated Markdown references; generated defaults live in [lib/templates/](../../lib/templates/). |
 | [lib/layout.mjs — `planLayout`, `planInstructions`, `groundworkPath`, `runtimeExclusions`](../../lib/layout.mjs) | Authored project paths, legacy-file moves, ignore/instruction updates and runtime exclusions from source matching. |
 | [lib/store.mjs — `evidenceStore`, `prepareEvidenceStore`](../../lib/store.mjs) | External repository-scoped runs/receipts, workspace latest pointers and lossless generated-evidence migration. |
 | [lib/receipts.mjs — `reusePolicy`, `receiptRecipe`, `reuseReceipt`, `beginReceipt`, `finishReceipt`](../../lib/receipts.mjs) | Input-complete check identity, latest receipt-attempt eligibility, evidence validation and retained-result reuse. |

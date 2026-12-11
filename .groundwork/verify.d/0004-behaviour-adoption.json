@@ -8,6 +8,7 @@
         "lib/layout.mjs",
         "lib/migration.mjs",
         "lib/guide-migration.mjs",
+        "lib/templates/**",
         "package.json",
         "test/verify.test.mjs",
         "test/distribution.test.mjs",

@@ -31,6 +31,36 @@ function inspectReferences(root, plan) {
   expect(catalogueIssues(parseConfig({ checks: {}, behaviours }), root)).toEqual([]);
 }
 
+test("renders the templates with the marker and all project context links", () => {
+  const root = temporaryDirectory();
+  const marker = "<!-- groundwork:guide-bootstrap -->";
+  const bootstrapTemplate = readFileSync(new URL("../lib/templates/verify.md", import.meta.url), "utf8");
+  const expectedBootstrap = links => bootstrapTemplate
+    .replace("{{guideMigrationMarker}}", () => marker)
+    .replace("{{projectContextLinks}}", () => links);
+  const contextLinks = content => [...content.matchAll(/\[(?:Project context|Additional project context)\]\(guides\/[^)]+\)/g)].map(match => match[0]);
+  const fresh = planGuideMigration(root, []);
+  expect(fresh.writes.get(".groundwork/guides/project.md")).toBe(
+    readFileSync(new URL("../lib/templates/project.md", import.meta.url), "utf8"));
+  const freshBootstrap = fresh.writes.get(".groundwork/VERIFY.md");
+  expect(freshBootstrap.trimStart()).toStartWith(marker);
+  expect(contextLinks(freshBootstrap)).toEqual(["[Project context](guides/project.md)"]);
+  expect(freshBootstrap).toBe(expectedBootstrap("[Project context](guides/project.md)"));
+
+  const migrated = planGuideMigration(root, [
+    { path: "VERIFY.md", content: "# Root context\n\nRoot setup.\n" },
+    { path: ".verify/VERIFY.md", content: "# Legacy context\n\nLegacy setup.\n" },
+  ]);
+  const legacy = posix.relative(".groundwork", migrated.references.get(".verify/VERIFY.md"));
+  const current = posix.relative(".groundwork", migrated.references.get("VERIFY.md"));
+  expect(new Set([legacy, current]).size).toBe(2);
+  const links = [`[Project context](${legacy})`, `[Additional project context](${current})`];
+  const migratedBootstrap = migrated.writes.get(".groundwork/VERIFY.md");
+  expect(migratedBootstrap.trimStart()).toStartWith(marker);
+  expect(contextLinks(migratedBootstrap)).toEqual(links);
+  expect(migratedBootstrap).toBe(expectedBootstrap(links.join(" · ")));
+});
+
 test("substantive sections become bounded guides even without catalogue references", () => {
   const root = temporaryDirectory();
   const sections = ["Run checks", "Runtime/persistence", "Authentication", "Stage clarification", "Planner", "Factory actions", "Interface", "Evidence limits"];

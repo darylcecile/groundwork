@@ -51,7 +51,49 @@ test("the distributed CLI installs its skills and serves the bundled portal with
     run(realBun, [join(home, ".agents/skills/verify-work/verify.mjs"), "init"], project, env);
     expect(readdirSync(project).sort()).toEqual([".groundwork", "AGENTS.md"]);
     expect(loadConfig(project).checks).toEqual({});
-    expect(readFileSync(join(project, ".groundwork/VERIFY.md"), "utf8").trim().length).toBeGreaterThan(0);
+    const bootstrapPath = join(project, ".groundwork/VERIFY.md");
+    const bootstrap = readFileSync(bootstrapPath, "utf8");
+    expect(bootstrap.trimStart()).toStartWith("<!-- groundwork:guide-bootstrap -->");
+    expect(bootstrap).toContain("[Project context](guides/project.md)");
+    expect(readFileSync(join(project, ".groundwork/guides/project.md"), "utf8")).toBe(
+      readFileSync(join(packaged, "lib/templates/project.md"), "utf8"));
+    const customized = `${bootstrap}\nKeep this local instruction.\n`;
+    writeFileSync(bootstrapPath, customized);
+    run(realBun, [join(home, ".agents/skills/verify-work/verify.mjs"), "view", "guide"], project, env);
+    run(realBun, [join(home, ".agents/skills/verify-work/verify.mjs"), "init"], project, env);
+    expect(readFileSync(bootstrapPath, "utf8")).toBe(customized);
+    const templatePath = join(packaged, "lib/templates/verify.md");
+    const template = readFileSync(templatePath, "utf8");
+    try {
+      const invalidTemplates = ["{{guideMigrationMarker}}", "{{projectContextLinks}}"].map(placeholder => ({
+        content: template.replace(placeholder, ""),
+        error: `missing required placeholder ${placeholder}`,
+      }));
+      invalidTemplates.push({
+        content: `Text before the marker.\n${template}`,
+        error: "must start with {{guideMigrationMarker}} after optional whitespace",
+      });
+      for (const [index, invalidTemplate] of invalidTemplates.entries()) {
+        writeFileSync(templatePath, invalidTemplate.content);
+        run(realBun, [join(home, ".agents/skills/verify-work/verify.mjs"), "init"], project, env);
+        expect(readFileSync(bootstrapPath, "utf8")).toBe(customized);
+        const invalid = join(root, `invalid-template-${index}`);
+        mkdirSync(invalid);
+        const result = spawnSync(realBun, [join(home, ".agents/skills/verify-work/verify.mjs"), "init"], {
+          cwd: invalid, env, encoding: "utf8",
+        });
+        expect(result.status).toBe(2);
+        expect(result.stderr).toContain(invalidTemplate.error);
+      }
+    } finally {
+      writeFileSync(templatePath, template);
+    }
+    const legacy = join(root, "legacy-project");
+    mkdirSync(legacy);
+    writeFileSync(join(legacy, "VERIFY.md"), "# Existing context\n\nKeep our setup.\n");
+    run(realBun, [join(home, ".agents/skills/verify-work/verify.mjs"), "view", "guide"], legacy, env);
+    expect(readFileSync(join(legacy, ".groundwork/VERIFY.md"), "utf8")).toContain("[Project context](guides/project.md)");
+    expect(readFileSync(join(legacy, ".groundwork/guides/project.md"), "utf8")).toBe("# Existing context\n\nKeep our setup.\n");
     writeFileSync(join(project, ".groundwork/verify.d/feature.json"), JSON.stringify({ checks: {
       check: { command: "printf 'Packaged assertion passed\\n'", expect: "The installed CLI retains its record" },
     }, behaviours: {

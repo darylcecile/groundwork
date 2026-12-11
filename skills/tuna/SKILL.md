@@ -16,8 +16,9 @@ Never auto-activate from observed corrections, inferred preferences, or task com
 
 ## Requirements
 
-Requires Tuna **v0.2.0 or newer**, a running Tuna service, and the Tuna MCP `remember` tool available in this session.
-If a requirement is missing or unavailable, tell the user the relevant next step: install or update Tuna, start the service with `tuna start`, or reconnect the harness's Tuna MCP integration.
+Requires Tuna **v0.2.0 or newer**, a running Tuna service, and the Tuna MCP `remember` tool available in this session. If tuna is not running but the CLI is available, start the service with `tuna start`.
+
+If a requirement is missing, unavailable, or unable to start, tell the user the relevant next step: install or update Tuna, start the service with `tuna start`, or reconnect the harness's Tuna MCP integration.
 Do not install, update, start, or reconnect anything automatically.
 
 ## Remember a note
