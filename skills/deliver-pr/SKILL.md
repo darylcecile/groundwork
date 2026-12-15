@@ -31,7 +31,7 @@ Save a version-1 JSON brief, for example `.groundwork/tmp/pr-delivery.json`. Thi
 - Use optional metric selectors to omit unrelated measurements or pair retained before/after scalars. Keep all values, samples, units, and context in the saved run. The brief supplies no manual measurements or budgets. See the [brief contract](references/delivery.md#select-measurements).
 - When a requested capture or measurement is unavailable, state the gap. Do not fabricate a comparison, hide a failed result, or call an old image current.
 
-Groundwork produces one canonical verification report, the Markdown code walkthrough, an interactive HTML before/after slider when selected visuals exist, and charts only for relevant recorded measurements. It generates a short PR description with **What**, **Why**, **Changes**, **Verification**, and **Limitations** as needed. Link detailed artifacts instead of copying full reports into the description.
+Groundwork produces one canonical verification report, the Markdown code walkthrough, an interactive HTML before/after slider when selected visuals exist, and charts only for relevant recorded measurements. It generates a short PR description with **What**, **Why**, **Changes**, **Verification**, and **Limitations** as needed. Link detailed artifacts instead of copying full reports into the description. Groundwork renders all artifact HTML. To change how artifacts look, follow [Artifact presentation](references/delivery.md#artifact-presentation).
 
 ## Create or update the PR
 

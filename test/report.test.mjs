@@ -166,7 +166,7 @@ test("delivery renders only selected measurements and an empty selection omits t
   const selected = await prepare(sizeSelection()).build({ api: {}, target, pull });
   expect(selected.artifacts.map(artifact => artifact.name)).toEqual(["groundwork-metrics", "groundwork-walkthrough"]);
   const metrics = selected.artifacts[0].body;
-  expect(metrics.match(/<figure>/g)).toHaveLength(1);
+  expect(metrics.match(/<figure(?:\s[^>]*)?>/g)).toHaveLength(1);
   expect(metrics).toContain("Browser assets");
   expect(metrics).toContain("100 bytes");
   expect(metrics).toContain("50 bytes");

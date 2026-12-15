@@ -114,6 +114,14 @@ Keep the canonical type across updates. If an explicit format conflicts, the err
 
 Groundwork checks the head, request, and newer attempts after slow work, before managed mutations, and before final status. It recognizes an exact same-run generated request on retry; human edits still fail the request guard. A detected superseded attempt stops without replacing the newer status. GitHub does not provide an atomic transaction for multiple artifacts and the PR body. Retain partial-delivery receipts and inspect remote state before claiming completion.
 
+## Artifact presentation
+
+[`lib/artifact-views.mjs`](../../../lib/artifact-views.mjs) owns the report, visual, and metrics HTML. Use its shared styles. Do not hand-write artifact HTML. Follow [Primer product UI](https://primer.style/product/getting-started/foundations/color-usage/): functional colors for automatic light and dark modes through `prefers-color-scheme`, system fonts, 14px body text, and 6px radii.
+
+Describe the intended outcome in the plan goal. Put status, counts, and gaps first. Keep failures, inconclusive results, source mismatches, and incomplete runs visible. Put long paths, hashes, and context in labelled [`<details>`](https://primer.style/product/ui-patterns/progressive-disclosure/). Use the code face only for identifiers, paths, SHAs, and commands. Charts start at zero and show exact values and signed changes.
+
+After renderer changes, compare desktop and mobile captures of all three pages with Primer in both light and dark modes. Use real passed and failed records. Check that readers can find the result, gaps, and changes at a glance. Functional checks alone are not sufficient.
+
 ## Sources
 
 - [Public preview announcement](https://blog.github.com/changelog/2026-12-15-pull-request-artifacts-public-preview/)
