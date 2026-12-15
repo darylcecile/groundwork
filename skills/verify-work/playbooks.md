@@ -48,6 +48,7 @@ Expectations and evidence:
 - Assert selection and input values directly; screenshots alone cannot prove persistence.
 - View rendered spacing, hierarchy, focus, and enabled states alongside interaction results.
 - Save screenshots of relevant states and the trace or assertions proving the journey.
+- For PR delivery, capture the before state while it is available and the current after state with matching viewport and fixture. Inspect both. Retain the useful pair as run evidence so `deliver-pr` can select it explicitly.
 
 ## Stateful workflows
 
@@ -152,3 +153,4 @@ Measure the affected operation with the project's benchmark or runtime instrumen
 - Include correctness assertions so a faster but incomplete operation cannot pass.
 - Report only what was measured; one scoped benchmark does not establish whole-system speed.
 - Preserve structured measurements and traces, and explain unavailable or noisy comparisons.
+- Publish a chart only when these recorded measurements help explain the requested change. Preserve units, samples, and workload context. Check runtime is not product performance.

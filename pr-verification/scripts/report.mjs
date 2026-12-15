@@ -1,7 +1,10 @@
-import { readFileSync } from "node:fs";
-import { assess, ensure, inspectObservations, object, safePath, statuses, statusOf, text, validateAssessment, within } from "../../lib/model.mjs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { assess, ensure, inspectObservations, object, readJSON, refreshEvidence, safePath, statuses, statusOf, text, validateAssessment, within, writeJSON } from "../../lib/model.mjs";
 import { makeRecord, renderRecord } from "../../lib/report.mjs";
 import { publishRecord } from "../../lib/pr-records.mjs";
+import { octokitAPI } from "../../lib/github.mjs";
+import { prepareDelivery, projectChangedPaths } from "../../lib/pr-delivery.mjs";
 
 export { ensure, within };
 export const relativePath = safePath;
@@ -110,18 +113,17 @@ export function formatComment(result, { artifactUrl, runUrl, conclusion }) {
   links: { run: runUrl, evidence: artifactUrl } });
 }
 
-export async function publishComment({ github, context, raw, artifactUrl = "", conclusion }) {
+export async function publishComment({ github, context, raw, artifactUrl = "", conclusion, directory, deliveryRequested = false, maskSecret }) {
   const pull = context.payload.pull_request;
   ensure(pull && Number.isInteger(pull.number), "This workflow must be called from a pull_request event.");
   const repository = `${context.repo.owner}/${context.repo.repo}`;
-  const api = {
-    request: (method, path, body) => github.request(`${method} ${path}`, body),
-    paginate: path => github.paginate(`GET ${path}`),
-  };
+  const api = octokitAPI(github, { maskSecret });
   const fallbackId = `actions-${context.runId}-${context.runAttempt || process.env.GITHUB_RUN_ATTEMPT || 1}`;
   let result;
   let record;
+  const retainedResult = directory && existsSync(join(directory, "result.json"));
   try {
+    if (retainedResult) raw = readFileSync(join(directory, "result.json"), "utf8");
     result = validateResult(JSON.parse(raw));
     ensure(result.repository === repository && result.pullRequest === pull.number && result.headSha === pull.head.sha, "Result belongs to a different PR or revision.");
     record = makePRRecord(result, { id: result.id || fallbackId });
@@ -149,7 +151,33 @@ export async function publishComment({ github, context, raw, artifactUrl = "", c
     }
   }
   const assessment = resultAssessment(result, problems);
-  return publishRecord({ api, target: { ...context.repo, number: pull.number, headSha: pull.head.sha },
-    record, assessment, status: statusOf([verdict(result), assessment.status], problems), sourceMatches,
+  let retained = assessment;
+  if (retainedResult && result.verification) {
+    const refreshed = refreshEvidence(directory, assessment.checks, assessment.observations);
+    retained = assess({ ...assessment, ...refreshed, problems: [...assessment.problems, ...refreshed.problems] });
+  }
+  let delivery;
+  let deliveryError;
+  const briefPath = directory && join(directory, "delivery-brief.json");
+  if (deliveryRequested === true) {
+    try {
+      ensure(retainedResult, "The requested delivery brief and retained evidence were not downloaded.");
+      if (result.deliveryStaging?.status === "error") throw new Error(result.deliveryStaging.error);
+      ensure(result.deliveryStaging?.status === "staged", "The requested delivery brief was not staged successfully.");
+      ensure(briefPath && existsSync(briefPath), "The requested delivery brief and retained evidence were not downloaded.");
+      const files = await api.paginate(`/repos/${repository}/pulls/${pull.number}/files?per_page=100`);
+      delivery = prepareDelivery({ brief: readJSON(briefPath), record, directory,
+        changedPaths: projectChangedPaths(files, record.run.projectPath) });
+    } catch (error) {
+      deliveryError = error;
+      if (directory) {
+        mkdirSync(join(directory, "delivery"), { recursive: true });
+        writeJSON(join(directory, "delivery", "publication.json"), { status: "error", error: error.message, runId: record.run.id });
+      }
+    }
+  }
+  return publishRecord({ api, target: { ...context.repo, host: new URL(context.serverUrl || "https://github.com").host,
+    number: pull.number, headSha: pull.head.sha, url: pull.html_url }, delivery, deliveryError,
+    record, assessment: retained, status: statusOf([verdict(result), retained.status], problems), sourceMatches,
     links: { run: runUrl, evidence: artifactUrl }, expectedRequest: { title: pull.title, body: pull.body } });
 }

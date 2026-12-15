@@ -6,7 +6,7 @@ import type { ProjectsResponse } from "../types";
 import type { RunDetail, RunList, RunSummary } from "./data";
 import { ProjectContext, runKey, runStatus, runTitle, runURL, useLiveUpdates, useResource } from "./data";
 import { portalURL, useNavigation, type Navigate, type Navigation } from "./navigation";
-import { Empty, formatDate, Icon, Loading, Problems, StatusIcon, statusLabel } from "./primitives";
+import { Empty, formatDate, Icon, Loading, Problems, StatusIcon, statusLabel, tone } from "./primitives";
 import { ProjectPicker, ProjectState } from "./projects";
 import { RunView } from "./report";
 
@@ -26,8 +26,7 @@ function History({ projectId, runs, selected, latest, open, onSelect, refresh }:
     </select>
     <ol className="run-list">{filtered.map(run => <li key={runKey(run)}><a className="run-link" href={portalURL(projectId, encodeURIComponent(runKey(run)))} aria-current={selected === runKey(run) ? "true" : undefined} onClick={event => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); onSelect(runKey(run)); }}>
       <StatusIcon status={runStatus(run)} /><span className="run-link-body"><span className="run-link-title" title={runTitle(run)}>{runTitle(run)}</span>
-        <span className="run-link-meta"><time dateTime={run.startedAt || undefined}>{formatDate(run.startedAt, true)}</time>{runKey(run) === latest && <span className="latest-label">Latest</span>}</span>
-        <span className="run-link-meta"><span>{statusLabel(runStatus(run))}</span><span>{run.checks.total} {run.checks.total === 1 ? "check" : "checks"}</span>{run.kind === "pr" && <span>PR</span>}</span>
+        <span className="run-link-meta"><span className={`tone-${tone(runStatus(run))}`}>{statusLabel(runStatus(run))}</span><time dateTime={run.startedAt || undefined}>{formatDate(run.startedAt, true)}</time><span>{run.checks.total} {run.checks.total === 1 ? "check" : "checks"}</span>{run.kind === "pr" && <span>PR</span>}{runKey(run) === latest && <span className="latest-label">Latest</span>}</span>
       </span>
     </a></li>)}</ol>
     {!filtered.length && <p className="history-note">{runs.length ? "No matching runs. Try another search or status." : "Saved verification runs will appear here."}</p>}
@@ -60,7 +59,7 @@ function ProjectView({ projectId, navigation, navigate, revision, refresh }: {
       <main className="main-content" id="main-content" tabIndex={-1}>
         {!detail.data && (waiting || list.error || detail.error) && <h1 className="sr-only">Saved verification runs</h1>}
         {list.error && <section className="notice" role="alert"><h3>Run history could not refresh</h3><p>{list.error}</p><button className="button" onClick={refresh}>Try again</button></section>}
-        <Problems problems={list.data?.problems || []} title="Run history notes" />
+        <Problems problems={list.data?.problems || []} title="Run history notes" collapsible />
         {detail.error && <section className="notice" role="alert"><h3>Selected run could not refresh</h3><p>{detail.error}{detail.data ? " Showing the last loaded snapshot." : ""}</p><button className="button" onClick={refresh}>Try again</button>{latest && selected !== latest && <button className="button ml-2" onClick={() => selectRun(latest)}>Open latest run</button>}</section>}
         {detail.data ? <RunView key={selected} detail={detail.data} revision={revision} />
           : waiting ? <div className="report-content panel"><Loading /></div>
@@ -100,7 +99,7 @@ function App() {
     </header>
     {(registry.error && registry.data || registry.data?.problems.length) ? <div className="project-notices">
       {registry.error && <section className="notice" role="alert"><h3>Projects could not refresh</h3><p>{registry.error} Showing the last loaded project list.</p><button className="button" onClick={refresh}>Try again</button></section>}
-      <Problems problems={registry.data?.problems || []} title="Project registry notes" />
+      <Problems problems={registry.data?.problems || []} title="Project registry notes" collapsible />
     </div> : null}
     {project?.available ? <ProjectContext.Provider value={project.id}>
       <PortalBoundary key={project.id}><ProjectView key={project.id} projectId={project.id} navigation={navigation} navigate={navigate} revision={revision} refresh={refresh} /></PortalBoundary>

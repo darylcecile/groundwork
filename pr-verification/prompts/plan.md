@@ -12,6 +12,10 @@ Published verification accounts can provide prior context and decision links. Th
 
 Identify the requested outcomes and important behaviour the change promises to preserve. Keep each requirement specific enough to observe. Use stable lowercase IDs. Select relevant cases from the available project tools and the verification playbooks; keep roles, policy, and budgets grounded in the project and request.
 
+Keep the complete original request in scope, including requested delivery quality when it is part of the task. Published artifacts explain evidence; their existence does not establish a product requirement. For UI requirements, identify the relevant state and viewport, current after evidence, and a comparable before state when a visual comparison is required. Add measurement requirements only for relevant measured outcomes; command runtime is not product performance. The delivery brief and chaptered code walkthrough are separate from this frozen verification plan.
+
+When this run will be used to create the PR, verify generated previews and intended source/link construction before publication. Keep actual PR creation, remote replacement numbers, public links, and rendered remote readback in the task's final delivery checklist. Do not require an already-created PR or working future-head URLs for that pre-publication run to pass. Preserve those live delivery obligations in the task.
+
 Write the designated plan file as JSON:
 
 ```json

@@ -22,7 +22,7 @@ Use the relevant sections of [playbooks.md](playbooks.md) to choose verification
 5. When verification is configured, submit selected checks together with one `groundwork verify` invocation; add `--plan` to schedule its check and behaviour bindings. Required and active invariant checks remain included. Eligible checks may reuse matching receipts; use `--fresh` when a new execution is needed. Otherwise invoke the project's existing runner or a script. Add a regression test only for a realistic failure the current tests miss.
 6. Inspect the actual observations and saved evidence. For UI changes, inspect captured rendered states and the assertions from the interaction driver; compare against supplied references at relevant viewports. Use targeted interactive inspection when the evidence cannot resolve a visual or behavioural question. If the required observation is unavailable, leave that acceptance condition unverified and explain the gap.
 7. Review the complete diff for intended behaviour, missed requirements, fit with the existing design, unnecessary complexity, and unrelated changes. Fix concrete issues, including stale facts and links in affected existing maps. After further source changes, rerun affected checks. Stop once the outcome and required checks are satisfied.
-8. Close every original requirement with its result and evidence, or state its remaining gap. Retain the local record and invocation's own run ID regardless of GitHub availability; use `groundwork view report <id>` rather than relying on a latest pointer another run may replace. Distinguish newly executed checks from reused receipts. Finish with the requested delivery state, publishing the record as part of tasks that include PR delivery under existing permissions and approval rules. For PR work, include relevant outstanding review feedback, base/conflict status and whether changes were pushed, according to the user's instructions.
+8. Close every original requirement with its result and evidence, or state its remaining gap. Retain the local record and invocation's own run ID regardless of GitHub availability; use `groundwork view report <id>` rather than relying on a latest pointer another run may replace. Distinguish newly executed checks from reused receipts. For PR creation or delivery, load the bundled [deliver-pr skill](https://github.com/darylcecile/groundwork/blob/main/skills/deliver-pr/SKILL.md) and use Groundwork to publish the description and artifacts from that run and an explicit delivery brief. Read back the published result before claiming completion. Include relevant outstanding review feedback, base/conflict status and whether changes were pushed, according to the user's instructions.
 
 Report each outcome as **verified**, **failed**, or **unverified**, with supporting observations. Bind a requirement to a check only after confirming that the check actually asserts it. Inspect images, traces, and other evidence before using them to support a claim.
 
@@ -51,7 +51,8 @@ groundwork verify [name ...]    Run selected checks and active invariants
 groundwork view guide [query]   Discover behaviours, invariants, and checks
 groundwork map [feature]        View an ASCII feature overview or direct relationships
 groundwork view report [id]     Inspect a specific run, or this workspace's latest
-groundwork publish pr [number-or-url] --run <id> Share an explicit local run
+groundwork create pr --run <id> --delivery <file> [--base branch] [--draft]
+groundwork publish pr [number-or-url] --run <id> [--delivery <file>]
 groundwork view pr [number-or-url] Read published PR verification without running checks
 ```
 
@@ -71,11 +72,15 @@ Receipt matching covers all source content, check/engine/runtime identity, conte
 
 A plan requirement with `review: true` needs an evidence-backed `kind: "review"` observation explicitly covering its requirement ID, in addition to its bindings. The PR agent works on remaining gaps, including unsatisfied review obligations; valid exact-ID review evidence can satisfy the obligation without another agent pass. Failures remain failures even if later agent observations pass.
 
-## Local record and optional PR sharing
+## Local record and PR delivery
 
 Each local save derives `report.md` from authoritative `result.json`. Keep what was verified and why, source revision and dirty state, outcomes and fresh/reused provenance, context, timing, gaps and decision links in that account. A plan's optional `decisions` lists project-relative `.md` files containing durable rationale.
 
-For tasks including PR delivery, publish with `groundwork publish pr [number-or-url] --run <id>` using the invocation's own explicit run ID; omitting the PR selects the current branch's PR. Local-only tasks stay local. Publication uses a PR artifact when available, otherwise a readable comment with hidden versioned JSON. It reassesses the run and target source, preserving the original snapshot. Identical source content committed and pushed after a dirty run can match; coverage/review obligations still apply.
+For PR creation or delivery, follow `deliver-pr`. The agent captures and inspects evidence, then supplies a brief. Groundwork creates or updates the PR, writes a short description, and publishes one canonical report, a chaptered Markdown code walkthrough, relevant before/after HTML comparisons, and charts from relevant recorded measurements. Select current screenshots explicitly from the retained evidence. Use the best after image in the description. Do not infer metrics from command runtime or add charts for unrelated work.
+
+Use the invocation's own explicit run ID with `create pr --delivery <file>` or `publish pr --delivery <file>`. Groundwork replaces stable artifacts within the authenticated publisher and project scope. Updates preserve the existing PR title and manual text outside its marked body section. Omitted report format inherits the existing managed type; an explicit incompatible format fails before uploads or deletion. API version history and local run history remain. Inspect the published content, target head, links, and replacement IDs. Generated documents and publication receipts stay in the external run store.
+
+Report-only sharing remains available through `groundwork publish pr [number-or-url] --run <id>`; omitting the PR selects the current branch's PR. It preserves the report type, companions, and body. It uses an artifact when available, otherwise a readable comment with hidden versioned JSON. A comment does not satisfy a request for official artifacts. Local-only tasks stay local. Publication reassesses the run and target source, preserving the original snapshot. Identical source content committed and pushed after a dirty run can match; coverage/review obligations still apply. The delivery commands do not silently commit, push, or rerun checks.
 
 `groundwork view pr` is read-only and shows recorded outcomes with current-head matching, not a fresh local-environment assessment. A PR URL works outside an adopted project. Historical records remain visible; remote accounts are context, not automatic local reuse proof.
 

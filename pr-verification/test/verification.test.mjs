@@ -8,7 +8,9 @@ import { formatComment, publishComment, validateResult, verdict } from "../scrip
 import { parseRecord } from "../../lib/report.mjs";
 import { evidenceStore } from "../../lib/store.mjs";
 import { refreshEvidence } from "../../lib/model.mjs";
+import { prepareProject } from "../../lib/migration.mjs";
 import { catalogueIssues, loadConfig } from "../../lib/config.mjs";
+import { octokitAPI } from "../../lib/github.mjs";
 
 const runner = fileURLToPath(new URL("../scripts/verify.mjs", import.meta.url));
 const realBun = realpathSync(process.execPath);
@@ -37,13 +39,15 @@ function git(root, ...args) {
   return value.stdout.trim();
 }
 
-function fixture(agent = "valid") {
+function fixture(agent = "valid", config = null) {
   const root = realpathSync(mkdtempSync(join(process.env.VERIFY_TEST_TMPDIR || tmpdir(), "pr-verification-")));
   temporary.push(root);
   const project = join(root, "project");
   const output = join(root, "evidence");
   write(join(project, "app.txt"), "candidate implementation\n");
+  if (config) write(join(project, ".groundwork/verify.d/fixture.json"), JSON.stringify(config));
   git(project, "init", "--quiet");
+  if (config) prepareProject(project);
   git(project, "add", ".");
   git(project, "-c", "user.name=Verification Test", "-c", "user.email=verify@example.test", "commit", "-qm", "Candidate");
   const sha = git(project, "rev-parse", "HEAD");
@@ -87,7 +91,7 @@ writeFileSync(join(output, "agent.json"), JSON.stringify({
     GITHUB_OUTPUT: join(root, "github-output"), COPILOT_GITHUB_TOKEN: "test-copilot-credential",
     PR_VERIFY_REPOSITORY: project, PR_VERIFY_OUTPUT: output, PR_VERIFY_CHECKS: "true",
     PR_VERIFY_SETUP: "", PR_VERIFY_DIRECTORY: ".", PR_VERIFY_ARTIFACTS: "",
-    PR_VERIFY_PLAN: "", PR_VERIFY_COMPARE_BASE: "false",
+    PR_VERIFY_PLAN: "", PR_VERIFY_COMPARE_BASE: "false", PR_VERIFY_DELIVERY: "",
   } };
 }
 
@@ -534,18 +538,35 @@ test("a reused evidence directory preserves the earlier result and refuses a new
   expect(readFileSync(join(value.output, "result.json"), "utf8")).toBe(previous);
 });
 
-function client(event, currentSha = event.pull_request.head.sha) {
+function client(event, currentSha = event.pull_request.head.sha, artifactsAvailable = false) {
   const calls = [];
   const comments = [];
   const states = [];
+  const artifacts = [];
+  const masked = [];
   const author = { id: 17, login: "github-actions[bot]", type: "Bot" };
-  const current = { ...event.pull_request, head: { sha: currentSha }, html_url: "https://github.com/consumer/project/pull/42" };
+  const current = { base: { sha: "b".repeat(40) }, ...event.pull_request, head: { sha: currentSha }, html_url: "https://github.com/consumer/project/pull/42" };
   return {
-    calls, comments, states, current,
+    calls, comments, states, current, artifacts,
+    maskSecret: value => masked.push(value),
     github: {
       request: async (route, input) => {
         calls.push([route, input]);
         if (route === "GET /repos/consumer/project/pulls/42") return { status: 200, data: current };
+        if (route === "GET /repos/consumer/project") return { status: 200, data: { id: 123 } };
+        if (route === "PATCH /repos/consumer/project/pulls/42") { Object.assign(current, input); return { status: 200, data: current }; }
+        if (route === "POST /repositories/123/pulls/42/artifacts/attachment-uploads") return { status: 200, data: { upload_token: "one file+grant!~" } };
+        if (route.startsWith("POST https://uploads.github.com/user-attachments/assets?")) {
+          expect(masked).toEqual(["one file+grant!~", "one+file%2Bgrant%21%7E"]);
+          return { status: 201, data: { url: "https://github.com/user-attachments/assets/current-image" } };
+        }
+        if (route.startsWith("PUT /repos/consumer/project/pulls/42/artifacts/")) {
+          const name = route.split("/").at(-1);
+          let artifact = artifacts.find(item => item.name === name);
+          if (!artifact) { artifact = { id: 200 + artifacts.length, number: artifacts.length + 1, name, creator: author }; artifacts.push(artifact); }
+          Object.assign(artifact, input);
+          return { status: 200, data: artifact };
+        }
         if (route.startsWith("POST /repos/consumer/project/statuses/")) {
           states.push(input);
           return { status: 201, data: { creator: author, ...input } };
@@ -559,7 +580,11 @@ function client(event, currentSha = event.pull_request.head.sha) {
       },
       paginate: async route => {
         calls.push([route]);
-        if (route === "GET /repos/consumer/project/pulls/42/artifacts?per_page=100") throw Object.assign(new Error("Not found"), { status: 404 });
+        if (route === "GET /repos/consumer/project/pulls/42/artifacts?commit_oid=all&per_page=100") {
+          if (!artifactsAvailable) throw Object.assign(new Error("Not found"), { status: 404 });
+          return artifacts;
+        }
+        if (route === "GET /repos/consumer/project/pulls/42/files?per_page=100") return [{ filename: "app.txt" }];
         if (route === "GET /repos/consumer/project/issues/42/comments?per_page=100") return comments;
         if (route === `GET /repos/consumer/project/commits/${currentSha}/statuses?per_page=100`) return states.slice().reverse();
         throw new Error(`Unexpected pagination: ${route}`);
@@ -584,6 +609,87 @@ test("publishes the shared record on the importing PR with stage results and an 
   expect(parsed.record.run.source).toEqual(report.source);
   expect(parsed.publication).toMatchObject({ status: "passed", sourceMatches: true, publisher: { id: 17 } });
   expect(api.calls.filter(([route]) => route.includes("/statuses/")).map(([, body]) => body.state)).toEqual(["pending", "success"]);
+});
+
+test("CI delivery uses the retained run, validates its screenshot, and reserves an Actions upload", async () => {
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+  const command = `bun -e 'require("node:fs").writeFileSync(process.env.GROUNDWORK_EVIDENCE_DIR + "/current.png", Buffer.from("${png}", "base64"))'`;
+  const value = fixture("valid", { checks: { "configured-checks": {
+    command, expect: "Retain the screenshot fixture", artifacts: ["current.png"],
+  } } });
+  const path = "configured-checks/artifacts/current.png";
+  const brief = { version: 1, title: "Deliver retained CI evidence", summary: "Show the verified application.", why: "Review the current evidence.",
+    changes: ["Publish the current application image."], limitations: [], reportFormat: "html", hero: "app",
+    visuals: [{ id: "app", title: "Application state", summary: "Compare the retained application state.", files: ["app.txt"],
+      before: { path, alt: "Previous application" }, after: { path, alt: "Current application" } }],
+    chapters: [{ title: "Application change", summary: "Review the current application.", files: ["app.txt"], visuals: ["app"] }] };
+  write(join(value.project, ".git/info/exclude"), ".groundwork/tmp/\n");
+  write(join(value.project, ".groundwork/tmp/delivery.json"), JSON.stringify(brief));
+  const { report } = run(value, { PR_VERIFY_DELIVERY: ".groundwork/tmp/delivery.json", PR_VERIFY_CHECKS: command });
+  expect(report.deliveryStaging).toEqual({ status: "staged" });
+  expect(report.verification.checks[0].artifacts).toEqual([{ path, sha256: expect.stringMatching(/^[a-f0-9]{64}$/) }]);
+  const api = client(value.event, value.event.pull_request.head.sha, true);
+  const published = await publishComment({ ...api, raw: "", directory: value.output, deliveryRequested: true, conclusion: "success" });
+  expect(published.status).toBe("success");
+  expect(api.artifacts.map(item => [item.name, item.type])).toEqual([
+    ["groundwork-report", "embedded_html"], ["groundwork-visual", "embedded_html"], ["groundwork-walkthrough", "generic"],
+  ]);
+  expect(parseRecord(api.artifacts[0].body).record.run.id).toBe(report.id);
+  expect(parseRecord(api.artifacts[0].body).record.checks[0].artifacts).toEqual(report.verification.checks[0].artifacts);
+  const reservation = api.calls.find(([route]) => route.endsWith("/attachment-uploads"))[1];
+  expect(reservation).toMatchObject({ name: "current.png", size: Buffer.from(png, "base64").length, content_type: "image/png" });
+  const [route, upload] = api.calls.find(([route]) => route.startsWith("POST https://uploads.github.com/"));
+  expect(route).toContain("upload_token=one+file%2Bgrant%21%7E");
+  expect(upload.data).toEqual(Buffer.from(png, "base64"));
+  expect(upload.headers).toMatchObject({ "X-GitHub-Api-Version": "2026-03-10", "content-type": "application/octet-stream",
+    "content-length": String(Buffer.from(png, "base64").length) });
+  expect(api.current.body).toContain("https://github.com/user-attachments/assets/current-image");
+  expect(readdirSync(join(value.output, "delivery")).some(name => name !== "uploads")).toBe(true);
+});
+
+test("an archived delivery brief requires explicit CI authorization", async () => {
+  const value = fixture();
+  run(value);
+  write(join(value.output, "delivery-brief.json"), "{}");
+  const api = client(value.event, value.event.pull_request.head.sha, true);
+  const published = await publishComment({ ...api, raw: "", directory: value.output, conclusion: "success" });
+  expect(published.status).toBe("success");
+  expect(api.artifacts.map(item => item.name)).toEqual(["groundwork-report"]);
+  expect(api.current.body).toBe(value.event.pull_request.body);
+});
+
+test("a failed requested brief stage preserves verification and rejects an existing output brief", async () => {
+  const value = fixture();
+  const { code, report } = run(value, { PR_VERIFY_DELIVERY: "missing-delivery.json",
+    PR_VERIFY_CHECKS: `printf '{}' > "$PR_VERIFY_OUTPUT/delivery-brief.json"` });
+  expect(code).toBe(0);
+  expect(report.status).toBe("passed");
+  expect(report.problems).toEqual([]);
+  expect(report.deliveryStaging.status).toBe("error");
+  expect(report.deliveryStaging.error).toContain("missing-delivery.json");
+  expect(readFileSync(join(value.output, "delivery-brief.json"), "utf8")).toBe("{}");
+  const api = client(value.event, value.event.pull_request.head.sha, true);
+  await expect(publishComment({ ...api, raw: "", directory: value.output, deliveryRequested: true, conclusion: "success" }))
+    .rejects.toThrow(report.deliveryStaging.error);
+  expect(api.states.at(-1).state).toBe("error");
+  expect(JSON.parse(readFileSync(join(value.output, "delivery/publication.json"), "utf8"))).toMatchObject({
+    status: "error", error: report.deliveryStaging.error, runId: report.id,
+  });
+  expect(parseRecord(readFileSync(join(value.output, "report.md"), "utf8")).record.status).toBe("passed");
+});
+
+test("Actions upload failures mask the actual query token before request logging and return a safe error", async () => {
+  const masked = [];
+  const token = "one file+grant!~";
+  const api = octokitAPI({ request: async route => {
+    if (route.endsWith("/attachment-uploads")) return { status: 200, data: { upload_token: token } };
+    expect(masked).toEqual([token, "one+file%2Bgrant%21%7E"]);
+    throw Object.assign(new Error(`Request failed: ${route}`), { status: 403, request: { url: route } });
+  } }, { maskSecret: value => masked.push(value) });
+  const error = await api.uploadAsset({ target: { host: "github.com", number: 42 }, repositoryId: 123,
+    name: "current.png", contentType: "image/png", bytes: Buffer.from([0x89, 0x50]) }).catch(error => error);
+  expect(error.message).toBe("Could not upload current.png (HTTP 403). Screenshot publication did not complete.");
+  expect(error.cause).toBeUndefined();
 });
 
 test("a failed job cannot publish success even when the captured checks passed", async () => {
@@ -612,10 +718,10 @@ test("an edited PR request cannot receive a result based on its old requirement 
   api.current.body = "The requested outcome has changed";
   const result = await publishComment({ ...api, raw: "", conclusion: "success" });
   expect(result.skipped).toContain("request changed");
-  expect(api.calls.map(([route]) => route)).toEqual(["GET /repos/consumer/project/pulls/42"]);
+  expect(api.calls.every(([route]) => route.startsWith("GET "))).toBe(true);
 });
 
-test("CI invalidates an earlier passing status when the new result's initial PR lookup fails", async () => {
+test("CI preserves the last status when it cannot establish publication freshness", async () => {
   const value = fixture();
   const { report } = run(value);
   const api = client(value.event);
@@ -633,7 +739,7 @@ test("CI invalidates an earlier passing status when the new result's initial PR 
   api.github.request = (route, body) => route === "GET /repos/consumer/project/pulls/42"
     ? Promise.reject(new Error("PR metadata unavailable")) : request(route, body);
   await expect(publishComment({ ...api, raw: JSON.stringify(failed), conclusion: "failure" })).rejects.toThrow("PR metadata unavailable");
-  expect(api.states.at(-1).state).toBe("error");
+  expect(api.states.at(-1).state).toBe("success");
   expect(api.comments).toHaveLength(1);
   expect(parseRecord(api.comments[0].body).record.status).toBe("passed");
 });
