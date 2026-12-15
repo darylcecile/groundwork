@@ -2,6 +2,8 @@
 
 **The goal:** give an agent a task in normal chat and receive a small, suitable change with enough evidence to judge whether it meets the request.
 
+AI agents operate Groundwork. The human supplies the request and reviews the result. The agent authors and maintains `.groundwork/` plans, guides, checks, maps, and task notes. It selects evidence, invokes the CLI, and publishes and inspects artifacts. Normal work does not require the human to write JSON or maintain the folder.
+
 ## The working loop
 
 1. **Understand the outcome.** Read the request, project rules, relevant decisions, code, callers, and tests. For nontrivial work, use `explore` to trace the affected behaviour, ownership, data flow, constraints, and verification paths; reuse current findings from the task. Identify the observable result and the important constraints. Ask about ambiguity only when it changes the work. For a substantial task, briefly state the acceptance conditions before editing; small tasks can keep this lightweight.
@@ -35,7 +37,7 @@ The CLI reports execution outcomes as passed, failed, or inconclusive. The agent
 ### Match evidence to the claim
 
 - **Behaviour:** exercise the user flow, API, or CLI through its real entry point and check the result. For a bug, use the same reproduction before and after the fix where feasible.
-- **UI:** view the rendered screen at the relevant viewport and inspect interaction and states. Check supplied references for hierarchy, alignment, spacing, and content. For PR delivery, plan before captures while the original state is available. Retain matching before/current-after screenshots and inspect both.
+- **UI:** view the rendered screen at the relevant viewport and inspect interaction and states. Check supplied references for hierarchy, alignment, spacing, and content. For PR delivery, plan before captures while the original state is available. Inspect retained current screenshots and any matching before captures. If a requested comparison lacks a before capture, publish useful current images and keep that requirement unverified; do not treat a limitation as completion.
 - **Code quality:** inspect how the diff fits the existing design, interfaces, ownership, and data flow. Use existing lint, types, and architectural checks for their enforced constraints.
 - **Performance:** measure the relevant workload before and after only when performance is part of the task or an observed concern.
 
@@ -87,7 +89,9 @@ groundwork view pr [number-or-url]
 
 Create uses the pushed branch and reuses its PR when one exists. A new PR takes the brief title and a marked initial description. Publish updates the managed body section while preserving the existing title and outside text. Neither command silently commits, pushes, or reruns verification.
 
-Use one canonical report in HTML or Markdown. Omit `reportFormat` to inherit the existing managed type; the first report defaults to Markdown. An explicit incompatible format fails before uploads or deletion. Add a chaptered Markdown walkthrough that states the base/head commits, links actual changed files through pinned comparisons, and shows relevant current screenshots. For UI work, use selected before/after pairs in an interactive HTML slider. Identify baseline and viewport provenance in captions/alt text. Select only relevant recorded metrics; the brief can pair retained before/after scalars or omit charts with `[]`. It supplies no manual measurements or budgets. Do not use check runtime as product performance.
+Use one canonical report in HTML or Markdown. Omit `reportFormat` to inherit the existing managed type; the first report defaults to HTML. Explicit Markdown remains supported. An explicit incompatible format fails before uploads or deletion. Add a chaptered Markdown walkthrough that states the base/head commits, links actual changed files through pinned comparisons, and shows relevant current screenshots. Each selected visual needs a current `after` image; `before` is optional. The shared HTML presents current-only screenshots or a slider for genuine pairs. Identify source and viewport provenance in captions/alt text. Select only relevant recorded metrics; the brief can pair retained before/after scalars or omit charts with `[]`. It supplies no manual measurements or budgets. Do not use check runtime as product performance.
+
+Full-delivery preflight rejects empty `visuals` when the saved run retains PNG, JPEG, GIF, or WebP evidence. Select an inspected current image and reference its visual ID in the hero and relevant chapters. Runs without images can have text-only deliveries. Groundwork publishes selected images, not every retained file; local screenshot and Playwright HTML paths are not public attachments.
 
 Keep the PR description short: **What**, **Why**, **Changes**, **Verification**, and **Limitations** as needed. Place the most useful current after screenshot early in the description and link the full visual artifact. Keep detailed reports in the artifacts. Write human-facing text in Simplified Technical English.
 

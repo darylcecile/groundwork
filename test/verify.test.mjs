@@ -1026,12 +1026,41 @@ test("create pr uses a saved run and brief, returns its PR after partial failure
   expect(state.title).toBe(brief.title);
   expect(state.body).toContain("## Why");
   expect(state.body.match(/## Why/g)).toHaveLength(1);
-  expect(state.artifacts.map(item => item.name)).toEqual(["groundwork-report", "groundwork-walkthrough"]);
-  expect(state.artifacts.every(item => item.commit_oid === head && item.type === "generic")).toBe(true);
+  expect(state.artifacts.map(item => [item.name, item.type])).toEqual([["groundwork-report", "embedded_html"], ["groundwork-walkthrough", "generic"]]);
+  expect(state.artifacts.every(item => item.commit_oid === head)).toBe(true);
   expect(retried.output).toContain(`${github.url}/artifacts/1`);
   expect(readFileSync(executions, "utf8")).toBe("checked\n");
   expect(readFileSync(join(run.directory, "result.json"), "utf8")).toBe(frozen);
   expect(git(root, "status", "--porcelain")).toBe("");
+});
+
+test("delivery with retained screenshots and no visual selection is incomplete without changing the saved pass", () => {
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+  const root = project({ ui: {
+    command: `bun -e 'require("node:fs").writeFileSync(process.env.VERIFY_ARTIFACTS + "/current.png", Buffer.from("${png}", "base64"))'`,
+    expect: "Retain the current UI screenshot", artifacts: ["current.png"],
+  } });
+  write(root, "app.txt", "Current application\n");
+  git(root, "add", ".");
+  git(root, "-c", "user.name=Verification Test", "-c", "user.email=verify@example.test", "commit", "-qm", "Verified application");
+  expect(invoke(root, ["verify"]).code).toBe(0);
+  const run = saved(root);
+  const frozen = readFileSync(join(run.directory, "result.json"), "utf8");
+  const report = readFileSync(join(run.directory, "report.md"), "utf8");
+  const brief = { version: 1, title: "Deliver the verified UI", summary: "Show the current interface.", why: "Review the completed UI change.",
+    changes: ["Update the application."], limitations: ["No pre-change UI capture exists."], visuals: [], metrics: [],
+    chapters: [{ title: "Application change", summary: "Read the updated application file.", files: ["app.txt"], visuals: [] }] };
+  const deliveryPath = ".groundwork/tmp/delivery.json";
+  write(root, deliveryPath, JSON.stringify(brief));
+  const github = fakeGitHub({ head: git(root, "rev-parse", "HEAD"), artifactsAvailable: true });
+  const published = invoke(root, ["publish", "pr", "7", "--run", run.data.id, "--delivery", deliveryPath], github.env);
+  expect(published.code).toBe(2);
+  expect(published.output).toMatch(/Delivery is incomplete.*Select an inspected current image.*before image is optional/);
+  expect(github.state().artifacts).toEqual([]);
+  expect(github.state().statuses).toEqual([]);
+  expect(readFileSync(join(run.directory, "result.json"), "utf8")).toBe(frozen);
+  expect(readFileSync(join(run.directory, "report.md"), "utf8")).toBe(report);
+  expect(parseRecord(report).record.status).toBe("passed");
 });
 
 test.each([false, true])("CLI screenshots preserve binary stdin, length and safe child logging (Actions: %s)", async actions => {

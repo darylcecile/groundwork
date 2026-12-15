@@ -1,6 +1,8 @@
 # Groundwork
 
-A small personal workflow for GitHub Copilot CLI/app and OpenCode 2. Give the agent a task in normal chat. It builds an understanding of the project, records the intended outcome, makes and reviews the change, and brings back evidence for each requirement.
+Groundwork is a workflow for AI agents in GitHub Copilot CLI/app and OpenCode 2. The human provides a request in normal chat and reviews the result. The agent understands the project, records the intended outcome, makes and reviews the change, and returns evidence for each requirement.
+
+The agent maintains `.groundwork/`, including plans, guides, checks, maps, and task notes. It selects and inspects evidence, invokes the CLI, publishes artifacts, and inspects their published content. Users do not need to author JSON or maintain this folder as part of normal work. Manual CLI use is also supported.
 
 Groundwork's skills guide exploration, explanation, implementation, judgement, verification, and PR delivery. The `groundwork` CLI runs project-owned checks, tracks requirement coverage, retains source-aware results, and publishes review artifacts. Together they make the work traceable, from the original request to observations you can inspect.
 
@@ -155,10 +157,12 @@ The agent captures and inspects evidence, then writes a [delivery brief](skills/
 
 - **One verification report:** HTML or Markdown, with outcomes, source, coverage, and gaps.
 - **Code walkthrough:** Markdown chapters that explain the changes, link files through pinned base/head comparisons, and show relevant current screenshots.
-- **UI comparison:** an interactive HTML before/after slider for explicitly selected, inspected image pairs.
+- **UI evidence:** an HTML artifact with selected, inspected current screenshots. A genuine before image adds an interactive before/after slider; otherwise the screenshot is labelled current-only.
 - **Metrics:** charts from selected recorded measurements or comparisons. The brief can pair retained before/after scalars or omit unrelated metrics. It supplies no measurements or budgets.
 
-The short PR description explains what changed and why. It includes the most useful current after image and links to the detailed artifacts. Groundwork owns a marked body section; updates preserve the existing title and text outside it. Stable artifacts belong to the authenticated publisher and project. Omitted report format inherits the existing type, or defaults to Markdown on first creation. An explicit incompatible format is rejected before uploads or deletion. The agent reads back the published content and checks replacement numbers before calling delivery complete.
+The short PR description explains what changed and why. It includes the most useful current after image and links to the detailed artifacts. Groundwork owns a marked body section; updates preserve the existing title and text outside it. Stable artifacts belong to the authenticated publisher and project. Omitted report format inherits the existing type, or defaults to HTML on first creation. Explicit Markdown remains supported. An explicit incompatible format is rejected before uploads or deletion. The agent reads back the published content and checks replacement numbers before calling delivery complete.
+
+A full delivery cannot omit visuals when its saved run retains PNG, JPEG, GIF, or WebP evidence. The agent must select an inspected current image; a before image is optional. Runs without image evidence can have text-only deliveries. If the user requested a comparison and the before state is unavailable, publish useful current images and keep the comparison requirement unverified. Do not duplicate the current image as a baseline or declare that request complete. Local screenshot and Playwright HTML paths are not public attachments: Groundwork publishes the selected images, not every retained file.
 
 `groundwork create pr --run <id> --delivery <file>` accepts optional `--base branch` and `--draft`. Use `groundwork publish pr [number-or-url] --run <id> --delivery <file>` to update an existing PR. Omit the PR reference to use the current branch. These commands do not silently commit, push, or run checks. Generated documents and publication receipts stay with the selected run in the external evidence store.
 

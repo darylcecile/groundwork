@@ -1,6 +1,6 @@
 # PR delivery brief
 
-Groundwork accepts a version-1 JSON brief with `--delivery <file>`. A relative brief path is resolved from the project root. The brief supplies explanation and explicit evidence choices. The selected run supplies verification results and measurements.
+The agent authors this brief and operates the delivery commands. The human provides the request and reviews the published result; normal use does not require the human to write JSON. Groundwork accepts a version-1 JSON brief with `--delivery <file>`. A relative brief path is resolved from the project root. The brief supplies explanation and explicit evidence choices. The selected run supplies verification results and measurements.
 
 ## Example
 
@@ -15,7 +15,6 @@ Groundwork accepts a version-1 JSON brief with `--delivery <file>`. A relative b
     "Read the saved theme before rendering the application."
   ],
   "limitations": ["The rendered result was inspected in Chromium only."],
-  "reportFormat": "html",
   "visuals": [
     {
       "id": "theme-after-restart",
@@ -47,6 +46,8 @@ Groundwork accepts a version-1 JSON brief with `--delivery <file>`. A relative b
 
 Replace the example paths, baseline, and viewport with the actual run and PR context. The example is not evidence that these files exist or that the behaviour passed.
 
+For a current-only screenshot, omit `before` from that visual and describe the current state in its caption. Keep the same visual ID in `hero` and relevant chapters; both use its `after` image. Groundwork labels it current-only and shows no comparison slider. If the user requested a comparison, state that it remains unverified until a genuine before capture is available. Do not duplicate the current image as a baseline.
+
 ## Fields
 
 | Field | Content |
@@ -57,20 +58,23 @@ Replace the example paths, baseline, and viewport with the actual run and PR con
 | `why` | The reason for the change. |
 | `changes` | One or more concise change summaries as strings. |
 | `limitations` | Known limits or missing observations as strings. Use an empty array when none apply. |
-| `reportFormat` | Optional: `html` or `markdown`. Omission inherits the caller's existing managed report type, including when a brief is supplied. The first report defaults to Markdown. An explicit incompatible format is rejected before uploads or deletion. |
-| `visuals` | Selected before/after image pairs. Use an empty array for changes without relevant UI evidence. |
+| `reportFormat` | Optional: `html` or `markdown`. Omission inherits the caller's existing managed report type, including when a brief is supplied. The first report defaults to HTML. Explicit Markdown remains supported. An explicit incompatible format is rejected before uploads or deletion. |
+| `visuals` | Selected current images, with optional before captures. Full delivery rejects an empty array when the saved run retains PNG, JPEG, GIF, or WebP evidence. Runs without images can use `[]`. |
 | `visuals[].id` | A unique identifier used by chapters and `hero`. Start with a letter or number; use letters, numbers, `_`, or `-`. |
-| `visuals[].title`, `summary` | The state shown and what changed. Identify the baseline revision and viewport in the visible caption. |
-| `visuals[].before`, `after` | Each has a retained evidence `path` and useful `alt` text. Include source and viewport context where needed to identify the capture. |
+| `visuals[].title`, `summary` | The state shown and what changed. Identify the source revision and viewport in the visible caption, including baseline provenance when present. |
+| `visuals[].after` | Required current image, with a retained evidence `path` and useful `alt` text. Include source and viewport context where needed to identify the capture. |
+| `visuals[].before` | Optional genuine before image with the same fields as `after`. Omit it for a labelled current-only screenshot. A supplied pair uses the before/after slider. |
 | `visuals[].files` | One or more project-relative files changed by this PR that explain the visual change. |
 | `chapters` | One or more chapters explaining the code changes. |
 | `chapters[].title`, `summary` | The chapter topic and a concise explanation of its intent and behaviour. |
 | `chapters[].files` | One or more actual changed project-relative paths. Groundwork pins comparison links to the base and delivered head commits. |
-| `chapters[].visuals` | IDs of selected visual pairs relevant to this chapter. Use an empty array when no screenshot adds useful information. |
+| `chapters[].visuals` | IDs of selected visuals relevant to this chapter. Each shows its current `after` image, with or without a `before`. When visuals exist, at least one chapter must reference a selected visual. Other chapters can use an empty array when no screenshot adds useful information. |
 | `hero` | Required when visuals exist: the selected visual ID whose after image best explains the change. Omit when `visuals` is empty. |
 | `metrics` | Optional selection of retained measurements. Omission keeps automatic projection. `[]` omits the metrics artifact. See [Select measurements](#select-measurements). |
 
 Evidence paths are relative to the selected run directory, not the project or brief file. Read the actual saved evidence paths; do not infer them from the example. Images must be PNG, JPEG, GIF, or WebP files already retained and hash-validated by that run. Do not edit `result.json`, replace evidence bytes, or append files to a completed run to make a brief pass validation.
+
+Groundwork selects and publishes images named by the brief; it does not attach every retained file. Local screenshot and Playwright HTML paths are not public attachments. Inspect the actual published images, report, and walkthrough before claiming delivery complete. The empty-visuals preflight asks the agent to choose an inspected current image; it does not choose evidence or verify an image's meaning for the agent.
 
 File references use project-relative paths with forward slashes. Use files in the PR diff. For nested projects, keep paths relative to that project's root. Groundwork adds the project prefix for the repository-relative path. Each link uses `/compare/<base SHA>...<head SHA>#diff-<SHA256(repository-relative path)>`, with full commit SHAs. This includes removed files and changes across multiple commits. The walkthrough also states both commits. Inspect the generated targets before delivery.
 

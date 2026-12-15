@@ -18,12 +18,12 @@ Publish with the invocation's own explicit run ID. Omit the PR reference to use 
 
 - One canonical HTML or Markdown verification report.
 - A Markdown code walkthrough with concise chapters, visible base/head commits, pinned changed-file comparison links, and relevant current screenshots.
-- An interactive HTML slider for selected before/current-after image pairs.
+- HTML with selected current-only screenshots or interactive sliders for genuine before/current-after pairs.
 - Charts only for relevant measurements recorded by the run.
 
 Select screenshots explicitly from the run's retained, hash-validated evidence. Identify baseline and viewport provenance in captions/alt text. Use the best current after image early in the short PR description and link the full visual artifact. Use optional metric selectors to omit unrelated data or pair retained before/after scalars; `[]` omits charts. The run supplies all measurements and context. Write human-facing text in Simplified Technical English (STE). Keep chapters focused on the code changes. Do not copy the full verification report into the description or invent a performance chart from command runtime.
 
-Groundwork replaces stable artifacts within the authenticated publisher and project scope. Omitted `reportFormat` inherits the existing managed type; a first report defaults to Markdown. An explicit incompatible format fails before uploads or deletion. A new PR uses the brief title and a marked initial description. Updates preserve the existing title and text outside the managed section. Full brief updates prune explicitly omitted owned slots only after the requested artifacts and description succeed. Stable updates preserve API version history and local run history. The agent must read back the description and artifacts, inspect rendered evidence, and compare replacement numbers with previous receipts. Generated documents and publication receipts stay in the external run store. The delivery commands do not silently commit, push, or rerun checks.
+Groundwork replaces stable artifacts within the authenticated publisher and project scope. Omitted `reportFormat` inherits the existing managed type; a first report defaults to HTML. Explicit Markdown remains supported. An explicit incompatible format fails before uploads or deletion. A new PR uses the brief title and a marked initial description. Updates preserve the existing title and text outside the managed section. Full brief updates prune explicitly omitted owned slots only after the requested artifacts and description succeed. Stable updates preserve API version history and local run history. The agent must read back the description and artifacts, inspect rendered evidence, and compare replacement numbers with previous receipts. Generated documents and publication receipts stay in the external run store. The delivery commands do not silently commit, push, or rerun checks.
 
 ## Share a verification record
 

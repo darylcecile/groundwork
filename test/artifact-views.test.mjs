@@ -35,6 +35,18 @@ test("each comparison has its own labelled slider and escaped screenshot text", 
   expect(html).toContain('alt="List with &lt;all&gt; items"');
 });
 
+test("a visual without a before image shows one labelled current image beside paired comparisons", () => {
+  const before = { src: "https://example.org/before.png", alt: "Old list" };
+  const after = { src: "https://example.org/after.png", alt: "New list" };
+  const html = renderVisualHTML({ title: "List", runId: "run-1", comparisons: [
+    { id: "new", title: "New screen", summary: "Added.", after },
+    { id: "changed", title: "Changed screen", summary: "Updated.", before, after }] });
+
+  const [current, paired] = html.split('id="changed"');
+  expect(current).toMatch(/<div class="pair current"><b>Current<\/b><img src="https:\/\/example\.org\/after\.png" alt="New list"><\/div><\/figure>/);
+  expect(paired.match(/<input type="range"/g)).toHaveLength(1);
+});
+
 test("signed changes use the measured unit and distinguish zero, equal and missing baselines", () => {
   const html = renderMetricsHTML({ title: "Layout", runId: "run-1", metrics: [
     { name: "Offset", unit: "px", before: 0, after: -2.25 },

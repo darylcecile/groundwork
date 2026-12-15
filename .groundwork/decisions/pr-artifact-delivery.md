@@ -1,10 +1,10 @@
 # Groundwork-led PR artifact delivery
 
-- **Status:** Accepted
+- **Status:** Accepted; first-report format and visual selection amended by [Complete agent delivery](#amendment-complete-agent-delivery).
 - **Date:** 2026-12-15
 - **Supersedes:** the remote per-run artifact naming and minimal PR-delivery policy in [Local-first verification records](local-first-verification.md). Its frozen local record, evidence, assessment, and receipt boundaries remain in force.
 
-## Decision
+## Original decision
 
 Use Groundwork to create or reuse the pushed branch's PR and to update its delivery. The agent supplies a versioned brief, explanatory text, and explicit inspected evidence selections. Groundwork renders the documents, publishes official PR artifacts, and owns a marked project-scoped section of the PR body. A new PR uses the brief title and a marked initial description. Updates preserve the existing title and text outside the managed section; an unmarked existing body receives an appended section. Generated documents and publication receipts stay with the selected run in the external store. Delivery does not silently commit, push, or rerun verification.
 
@@ -32,6 +32,13 @@ A short description and code-focused walkthrough help a reviewer understand inte
 - Write human-facing descriptions and artifacts in concise Simplified Technical English. Keep the report detailed enough to inspect; keep the description short and link the details.
 - Refresh the delivery through the same stable artifacts and canonical type. Verify replacement through remote readback and publication receipts, not an upload exit code alone.
 - Keep the workflow proportionate. No metrics chart is required without relevant measurements, and no new standing committee or project-wide lint setup is required for delivery.
+
+## Amendment: complete agent delivery
+
+- **Status:** Accepted, 2026-12-15. Supersedes only the original Markdown-first default and paired-only visual contract above.
+- **Reason:** a full delivery could publish two Markdown artifacts while omitting retained screenshots. Requiring a before image also prevented useful current evidence from reaching the reviewer.
+- **Decision:** default a new canonical report to HTML when no format is supplied. Preserve existing report types, explicit Markdown, immutable-type guards, and history. Require `after` for each visual and make `before` optional. Shared HTML labels current-only screenshots; genuine pairs retain their slider. The same visual ID supplies the hero and walkthrough image. Full-delivery preflight rejects empty visuals when the saved run retains PNG/JPEG/GIF/WebP evidence and asks the agent to select an inspected current image. Runs without images remain valid text-only deliveries; `metrics: []` remains valid.
+- **Consequences:** the agent maintains `.groundwork/`, writes the brief, selects evidence, and inspects the published content. Groundwork does not upload every retained file. A requested comparison without a genuine before capture remains unverified even when useful current screenshots are published. Never fabricate a baseline or treat a stated limitation as completion. No new required-artifact or expected-output schema is introduced.
 
 ## Related guidance
 

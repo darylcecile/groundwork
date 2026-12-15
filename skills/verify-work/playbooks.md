@@ -48,7 +48,7 @@ Expectations and evidence:
 - Assert selection and input values directly; screenshots alone cannot prove persistence.
 - View rendered spacing, hierarchy, focus, and enabled states alongside interaction results.
 - Save screenshots of relevant states and the trace or assertions proving the journey.
-- For PR delivery, capture the before state while it is available and the current after state with matching viewport and fixture. Inspect both. Retain the useful pair as run evidence so `deliver-pr` can select it explicitly.
+- For PR delivery, capture and inspect the current after state and any available before state with matching viewport and fixture. Retain useful pairs or current-only screenshots as run evidence for `deliver-pr`. Publish useful current images when before evidence is unavailable, while keeping any explicitly requested comparison unverified.
 
 ## Stateful workflows
 

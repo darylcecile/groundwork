@@ -155,6 +155,21 @@ test("delivery preserves an omitted report format and accepts only retained metr
     .toThrow("A metric before reference needs only check and name");
 });
 
+test.each(["check", "observation"])("delivery with retained %s images requires an explicit current visual", source => {
+  const image = { path: "ui/current.png", sha256: hash };
+  const executed = check();
+  const observations = [];
+  if (source === "check") executed.artifacts.push(image);
+  else observations.push({ ...observation(), evidence: [image] });
+  const record = makeRecord({ run: run(), assessment: assess({ checks: [executed], observations }) });
+  const frozen = structuredClone(record);
+  const brief = { ...deliveryBrief(), limitations: ["No pre-change UI capture exists."], metrics: [] };
+  expect(() => prepareDelivery({ brief, record, directory: temporary(), changedPaths: ["src/current.ts"] }))
+    .toThrow(/Delivery is incomplete.*Select an inspected current image.*before image is optional/);
+  expect(record).toEqual(frozen);
+  expect(record.status).toBe("passed");
+});
+
 test("delivery renders only selected measurements and an empty selection omits the metrics artifact", async () => {
   const record = sizeRecord();
   const target = { host: "github.com", owner: "example", repo: "project", headSha: "b".repeat(40) };

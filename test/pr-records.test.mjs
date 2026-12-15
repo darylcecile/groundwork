@@ -117,6 +117,7 @@ test("artifact and fallback publish the same frozen record and current assessmen
   const artifactPayload = parseRecord(artifact.artifacts[0].body);
   const commentPayload = parseRecord(fallback.comments[0].body);
   expect(artifactPayload.record).toEqual(input.record);
+  expect(artifact.artifacts[0].type).toBe("embedded_html");
   expect(commentPayload.record).toEqual(artifactPayload.record);
   expect(commentPayload.publication.assessment).toEqual(artifactPayload.publication.assessment);
   expect(first).toMatchObject({ transport: "artifact", status: "success", url: `${artifact.pull.html_url}/artifacts/1` });
@@ -354,9 +355,11 @@ function deliveryFixture(reportFormat = "markdown") {
   return { input, brief, directory, prepare };
 }
 
-test("delivery publishes documented stable slots, one current screenshot upload, and a generated description", async () => {
+test.each(["paired", "current-only"])("delivery defaults to HTML and publishes %s screenshots in stable slots and the description", async mode => {
   const value = server();
-  const fixture = deliveryFixture("html");
+  const fixture = deliveryFixture();
+  delete fixture.brief.reportFormat;
+  if (mode === "current-only") delete fixture.brief.visuals[0].before;
   const delivery = fixture.prepare();
   const published = await publishRecord({ api: value.api, target, ...fixture.input, delivery });
   expect(value.artifacts.map(item => [item.name, item.type, item.commit_oid])).toEqual([
@@ -365,6 +368,9 @@ test("delivery publishes documented stable slots, one current screenshot upload,
   ]);
   expect(parseRecord(value.artifacts[0].body).record).toEqual(fixture.input.record);
   expect(value.artifacts[1].body).toContain("data:image/png;base64,");
+  expect(value.artifacts[1].body).toContain('alt="Current interface"');
+  const imageCount = mode === "paired" ? 2 : 1;
+  expect(value.artifacts[1].body.match(/<img\b/g)).toHaveLength(imageCount);
   expect(value.artifacts[2].body).toContain(`https://github.com/consumer/project/compare/base-commit...${target.headSha}#diff-`);
   expect(value.artifacts[2].body).toContain("https://github.com/user-attachments/assets/image-1");
   expect(value.uploads.map(item => item.name)).toEqual(["current.png"]);
@@ -414,9 +420,9 @@ test("an explicit incompatible report format fails before uploads or document ch
   expect(value.states.at(-1).state).toBe("error");
 });
 
-test("report-only updates retain an HTML report number, history, companion artifacts and description links", async () => {
+test.each(["html", "markdown"])("report-only updates retain the %s report number, history, companions and description links", async reportFormat => {
   const value = server();
-  const fixture = deliveryFixture("html");
+  const fixture = deliveryFixture(reportFormat);
   await publishRecord({ api: value.api, target, ...fixture.input, delivery: fixture.prepare() });
   const report = structuredClone(value.artifacts[0]);
   const companions = structuredClone(value.artifacts.slice(1));
@@ -424,7 +430,7 @@ test("report-only updates retain an HTML report number, history, companion artif
   const uploads = value.uploads.length;
   value.calls.length = 0;
   await publishRecord({ api: value.api, target, ...run("report-refresh", "failed", "2026-11-16T13:00:00Z") });
-  expect(value.artifacts[0]).toMatchObject({ number: report.number, type: "embedded_html", commit_oid: target.headSha });
+  expect(value.artifacts[0]).toMatchObject({ number: report.number, type: report.type, commit_oid: target.headSha });
   expect(parseRecord(value.artifacts[0].body).record.run.id).toBe("report-refresh");
   expect(value.versions.get(report.number)).toHaveLength(2);
   expect(value.artifacts.slice(1)).toEqual(companions);
@@ -434,9 +440,9 @@ test("report-only updates retain an HTML report number, history, companion artif
   for (const artifact of value.artifacts) expect(description).toContain(`${value.pull.html_url}/artifacts/${artifact.number}`);
 });
 
-test("a brief with no format inherits HTML and full delivery prunes only omitted owned companions", async () => {
+test.each(["html", "markdown"])("a text-only brief inherits %s and prunes only omitted owned companions", async reportFormat => {
   const value = server();
-  const fixture = deliveryFixture("html");
+  const fixture = deliveryFixture(reportFormat);
   await publishRecord({ api: value.api, target, ...fixture.input, delivery: fixture.prepare() });
   const report = structuredClone(value.artifacts[0]);
   const visual = value.artifacts.find(item => item.name === "groundwork-visual");
@@ -446,10 +452,12 @@ test("a brief with no format inherits HTML and full delivery prunes only omitted
   delete fixture.brief.hero;
   fixture.brief.visuals = [];
   fixture.brief.chapters[0].visuals = [];
-  const delivery = fixture.prepare();
+  const input = run("text-only", "passed", "2026-11-16T13:00:00Z");
+  const delivery = prepareDelivery({ brief: fixture.brief, record: input.record, directory: fixture.directory, changedPaths: ["src/view.ts"] });
   expect(delivery.reportFormat).toBeUndefined();
-  await publishRecord({ api: value.api, target, ...fixture.input, delivery });
-  expect(value.artifacts[0]).toMatchObject({ number: report.number, type: "embedded_html" });
+  const published = await publishRecord({ api: value.api, target, ...input, delivery });
+  expect(published.status).toBe("success");
+  expect(value.artifacts[0]).toMatchObject({ number: report.number, type: report.type });
   expect(value.versions.get(report.number)).toHaveLength(2);
   expect(value.artifacts.some(item => item.number === visual.number)).toBe(false);
   expect(value.artifacts.find(item => item.number === 90)).toEqual(foreign);
@@ -580,11 +588,18 @@ test.each(["cleanup", "status"])("a same-run event retries after a body PATCH an
   }
 });
 
-test("delivery validates declared changed files and exact retained image hashes before publication", () => {
+test.each(["before", "after"])("delivery validates changed files and retained %s image hashes and content before publication", side => {
   const fixture = deliveryFixture();
+  if (side === "after") delete fixture.brief.visuals[0].before;
   fixture.brief.chapters[0].files = ["src/unchanged.ts"];
   expect(fixture.prepare).toThrow("changed project-relative paths");
   fixture.brief.chapters[0].files = ["src/view.ts"];
-  writeFileSync(join(fixture.directory, "ui/current.png"), "changed screenshot");
+  fixture.brief.chapters[0].visuals = [];
+  expect(fixture.prepare).toThrow("Reference a selected visual in at least one walkthrough chapter.");
+  fixture.brief.chapters[0].visuals = ["interface"];
+  const imagePath = fixture.brief.visuals[0][side].path;
+  writeFileSync(join(fixture.directory, imagePath), "changed screenshot");
   expect(fixture.prepare).toThrow("Screenshot evidence changed");
+  Object.assign(fixture.input.record.checks[0].artifacts.find(item => item.path === imagePath), capture(fixture.directory, imagePath));
+  expect(fixture.prepare).toThrow("Screenshot must be a PNG, JPEG, GIF, or WebP image");
 });
