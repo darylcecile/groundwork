@@ -29,7 +29,8 @@ test("each comparison has its own labelled slider and escaped screenshot text", 
   const comparisons = ["Desktop", "Mobile"].map(title => ({ id: title, title, summary: "Show all items.", before, after }));
   const html = renderVisualHTML({ title: "List", runId: "run-1", comparisons });
 
-  expect(html.match(/<input type="range"[^>]*aria-label="[^"]+"/g)).toHaveLength(2);
+  expect(html.match(/<input type="range"[^>]*aria-label="[^"]+"[^>]*oninput="[^"]+"/g)).toHaveLength(2);
+  expect(html.match(/<img src="https:\/\/example\.org\/after\.png"[^>]*onload="[^"]*interactive[^"]*"/g)).toHaveLength(2);
   expect(html).toContain('alt="List with &quot;open&quot; items"');
   expect(html).toContain('alt="List with &lt;all&gt; items"');
 });

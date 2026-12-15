@@ -120,6 +120,8 @@ Groundwork checks the head, request, and newer attempts after slow work, before 
 
 Describe the intended outcome in the plan goal. Put status, counts, and gaps first. Keep failures, inconclusive results, source mismatches, and incomplete runs visible. Put long paths, hashes, and context in labelled [`<details>`](https://primer.style/product/ui-patterns/progressive-disclosure/). Use the code face only for identifiers, paths, SHAs, and commands. Charts start at zero and show exact values and signed changes.
 
+Use inline event handlers for artifact interactions and test them in GitHub’s embedded viewer, not only in a local HTML file.
+
 After renderer changes, compare desktop and mobile captures of all three pages with Primer in both light and dark modes. Use real passed and failed records. Check that readers can find the result, gaps, and changes at a glance. Functional checks alone are not sufficient.
 
 ## Sources
