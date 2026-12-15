@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +9,7 @@ import { assess, capture, validatePlan } from "../lib/model.mjs";
 import { receiptRecipe } from "../lib/receipts.mjs";
 import { makeRecord, parseRecord, reassessRun, renderRecord, validateLocalRun, validateRecord } from "../lib/report.mjs";
 import { source } from "../lib/runner.mjs";
+import { deliveryMetrics, prepareDelivery, validateDelivery } from "../lib/pr-delivery.mjs";
 
 const directories = [];
 afterEach(() => { for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true }); });
@@ -66,6 +68,127 @@ test("records retain failed and incomplete outcomes and a missing review gate", 
   expect(outer.gaps).toContain("Setup: Environment unavailable.");
   const early = makeRecord({ run: { kind: "pr", id: "early", finishedAt: null } });
   expect(parseRecord(renderRecord(early)).record).toMatchObject({ status: "inconclusive", checks: [], run: { source: null } });
+});
+
+test("records retain measured trial samples and context for delivery charts", () => {
+  const measured = { ...check(), durationMs: 9000, measurements: [{ name: "render", value: 12, unit: "ms" }],
+    trials: [10, 14].map((value, index) => ({ index: index + 1, status: "passed", context: { fixture: "small", viewport: "390x844" },
+      measurements: [{ name: "render", value, unit: "ms" }] })),
+    comparison: { status: "passed", reason: "Compare median operation time.", measurements: [{ name: "render", unit: "ms", status: "passed",
+      baseline: 20, candidate: 12, baselineSamples: [18, 22], candidateSamples: [10, 14], regressionPercent: -40 }] } };
+  const record = makeRecord({ run: run(), assessment: assess({ checks: [measured] }) });
+  expect(parseRecord(renderRecord(record)).record.checks[0].trials).toEqual(measured.trials);
+  expect(deliveryMetrics(record)).toEqual([{ check: "check", name: "render", label: "check: render", unit: "ms", after: 12, before: 20,
+    samples: [10, 14], baselineSamples: [18, 22], context: { fixture: "small", viewport: "390x844", "Recorded metric comparison": "passed" } }]);
+  expect(deliveryMetrics(makeRecord({ run: run(), assessment: assess({ checks: [check()] }) }))).toEqual([]);
+});
+
+function sizeRecord() {
+  const measured = { ...check(), name: "sizes", durationMs: 9000, context: { runtime: "bun" },
+    measurements: [{ name: "portal-browser-bytes-after", value: 999, unit: "bytes" }],
+    trials: [[100, 60], [80, 0], [120, 50]].map(([before, after], index) => ({ index: index + 1, status: "passed",
+      context: { viewport: "390x844" }, measurements: [
+        { name: "portal-browser-bytes-before", value: before, unit: "bytes" },
+        { name: "portal-browser-bytes-after", value: after, unit: "bytes" },
+      ] })) };
+  const unrelated = { ...check(), name: "required", measurements: [{ name: "portal-browser-bytes-after", value: 700, unit: "bytes" }] };
+  return makeRecord({ run: run(), assessment: assess({ checks: [measured, unrelated] }) });
+}
+
+const sizeSelection = () => [{ check: "sizes", name: "portal-browser-bytes-after", label: "Browser assets",
+  before: { check: "sizes", name: "portal-browser-bytes-before" } }];
+
+const deliveryBrief = () => ({ version: 1, title: "Deliver recorded evidence", summary: "Show the measured changes.", why: "Reviewers need the recorded evidence.",
+  changes: ["Publish the selected measurements."], limitations: [], visuals: [],
+  chapters: [{ title: "Read the change", summary: "Review the updated implementation.", files: ["src/current.ts"], visuals: [] }] });
+
+test("metric selection pairs authoritative raw medians and keeps check identities separate from labels", () => {
+  const record = sizeRecord();
+  expect(deliveryMetrics(record)).toHaveLength(3);
+  expect(deliveryMetrics(record, sizeSelection())).toEqual([{ check: "sizes", name: "portal-browser-bytes-after", label: "Browser assets",
+    unit: "bytes", before: 100, after: 50, samples: [60, 0, 50], baselineSamples: [100, 80, 120],
+    context: { fixture: "small", runtime: "bun", viewport: "390x844" } }]);
+  expect(deliveryMetrics(record, [{ check: "required", name: "portal-browser-bytes-after" }])).toEqual([
+    { check: "required", name: "portal-browser-bytes-after", label: "required: portal-browser-bytes-after", unit: "bytes", after: 700,
+      samples: [700], context: { fixture: "small" } },
+  ]);
+});
+
+test("metric references must identify one retained group", () => {
+  const record = sizeRecord();
+  expect(() => deliveryMetrics(record, [{ check: "missing", name: "portal-browser-bytes-after" }])).toThrow("Retained metric was not found");
+  const selection = sizeSelection();
+  selection[0].before.name = "missing";
+  expect(() => deliveryMetrics(record, selection)).toThrow("Retained metric was not found");
+
+  const trials = (units, fixtures) => units.map((unit, index) => ({ status: "passed", context: { fixture: fixtures[index] },
+    measurements: [{ name: "render", value: index + 1, unit }] }));
+  const ambiguous = makeRecord({ run: run(), assessment: assess({ checks: [
+    { ...check(), name: "contexts", trials: trials(["ms", "ms"], ["small", "large"]) },
+    { ...check(), name: "units", trials: trials(["ms", "s"], ["small", "small"]) },
+  ] }) });
+  for (const name of ["contexts", "units"]) {
+    expect(() => deliveryMetrics(ambiguous, [{ check: name, name: "render" }])).toThrow("Retained metric is ambiguous");
+  }
+});
+
+test("explicit metric pairs require compatible units and workload context", () => {
+  const current = { ...check(), name: "current", measurements: [{ name: "size", value: 50, unit: "bytes" }] };
+  const selection = [{ check: "current", name: "size", before: { check: "baseline", name: "size" } }];
+  for (const [unit, context, message] of [["KiB", { fixture: "small" }, "same unit"], ["bytes", { fixture: "large" }, "same workload context"]]) {
+    const baseline = { ...check(), name: "baseline", context, measurements: [{ name: "size", value: 100, unit }] };
+    const record = makeRecord({ run: run(), assessment: assess({ checks: [current, baseline] }) });
+    expect(() => deliveryMetrics(record, selection)).toThrow(message);
+  }
+});
+
+test("delivery preserves an omitted report format and accepts only retained metric references", () => {
+  const brief = deliveryBrief();
+  expect(validateDelivery(brief, ["src/current.ts"])).toEqual(brief);
+  for (const reportFormat of ["html", "markdown"]) {
+    expect(validateDelivery({ ...brief, reportFormat }, ["src/current.ts"]).reportFormat).toBe(reportFormat);
+  }
+  expect(() => validateDelivery({ ...brief, reportFormat: null }, ["src/current.ts"])).toThrow("Choose one reportFormat");
+  expect(() => validateDelivery({ ...brief, metrics: [{ check: "sizes", name: "size", after: 50 }] }, ["src/current.ts"]))
+    .toThrow("Each delivery metric needs check and name");
+  expect(() => validateDelivery({ ...brief, metrics: [{ check: "sizes", name: "size", before: { check: "sizes", name: "old-size", value: 100 } }] }, ["src/current.ts"]))
+    .toThrow("A metric before reference needs only check and name");
+});
+
+test("delivery renders only selected measurements and an empty selection omits the metrics artifact", async () => {
+  const record = sizeRecord();
+  const target = { host: "github.com", owner: "example", repo: "project", headSha: "b".repeat(40) };
+  const pull = { base: { sha: "a".repeat(40) } };
+  const prepare = metrics => prepareDelivery({ brief: { ...deliveryBrief(), metrics }, record, directory: temporary(), changedPaths: ["src/current.ts"] });
+  const omitted = prepare([]);
+  expect(omitted.reportFormat).toBeUndefined();
+  expect((await omitted.build({ api: {}, target, pull })).artifacts.map(artifact => artifact.name)).toEqual(["groundwork-walkthrough"]);
+  const selected = await prepare(sizeSelection()).build({ api: {}, target, pull });
+  expect(selected.artifacts.map(artifact => artifact.name)).toEqual(["groundwork-metrics", "groundwork-walkthrough"]);
+  const metrics = selected.artifacts[0].body;
+  expect(metrics.match(/<figure>/g)).toHaveLength(1);
+  expect(metrics).toContain("Browser assets");
+  expect(metrics).toContain("100 bytes");
+  expect(metrics).toContain("50 bytes");
+});
+
+test("walkthrough links pin the whole PR diff for current and deleted nested-project files", async () => {
+  const record = makeRecord({ run: { ...run(), projectPath: "packages/app" }, assessment: assess({ checks: [check()] }) });
+  const brief = deliveryBrief();
+  brief.chapters[0].files.push("src/deleted.ts");
+  const delivery = prepareDelivery({ brief, record, directory: temporary(), changedPaths: ["src/current.ts", "src/deleted.ts"] });
+  const target = { host: "github.example", owner: "example", repo: "project", headSha: "b".repeat(40) };
+  const pull = { base: { sha: "a".repeat(40) } };
+  const { artifacts } = await delivery.build({ api: {}, target, pull });
+  const walkthrough = artifacts.find(artifact => artifact.name === "groundwork-walkthrough").body;
+  const repository = "https://github.example/example/project";
+  for (const path of ["src/current.ts", "src/deleted.ts"]) {
+    const hash = createHash("sha256").update(`packages/app/${path}`).digest("hex");
+    expect(walkthrough).toContain(`[${path}](${repository}/compare/${pull.base.sha}...${target.headSha}#diff-${hash})`);
+  }
+  expect(walkthrough).toContain(`Delivered commit: [bbbbbbbbbbbb](${repository}/commit/${target.headSha})`);
+  expect(walkthrough).toContain(`Base commit: [aaaaaaaaaaaa](${repository}/commit/${pull.base.sha})`);
+  await expect(delivery.build({ api: {}, target, pull: { base: {} } })).rejects.toThrow("Delivery requires the PR base commit SHA");
 });
 
 test("rendered decision links retain filenames containing parentheses", () => {

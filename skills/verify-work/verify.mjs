@@ -8,11 +8,13 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { catalogue, catalogueIssues, hasConfig, loadConfig, selectChecks } from "../../lib/config.mjs";
 import { installSkills, updatePackage } from "../../lib/distribution.mjs";
-import { githubAPI, resolvePullRequest } from "../../lib/github.mjs";
+import { githubAPI, requestGitHub, resolvePullRequest, resolveRepository } from "../../lib/github.mjs";
 import { renderMap } from "../../lib/map.mjs";
 import { prepareProject } from "../../lib/migration.mjs";
 import { ensurePortal } from "../../lib/portal.mjs";
 import { listRecords, publishRecord } from "../../lib/pr-records.mjs";
+import { prepareDelivery, projectChangedPaths } from "../../lib/pr-delivery.mjs";
+import { createDescription } from "../../lib/pr-description.mjs";
 import { assess, ensure, exitCode, readJSON, text, validatePlan, withInvariants, writeJSON } from "../../lib/model.mjs";
 import { makeRecord, reassessRun, renderRecord, validateLocalRun } from "../../lib/report.mjs";
 import { changedFiles, git, pendingCheck, runChecks, source, sourceMatches } from "../../lib/runner.mjs";
@@ -34,7 +36,10 @@ const help = `groundwork — checks and evidence
     --fresh                        Execute checks instead of reusing saved receipts
   groundwork view report [id]     Show results, coverage, measurements, and evidence
   groundwork publish pr [number-or-url] --run <id>
-                                   Publish a saved run to a PR, defaulting to the current branch
+                                    Publish a saved run to a PR, defaulting to the current branch
+    --delivery <file>               Generate the PR description and delivery artifacts from a brief
+  groundwork create pr --run <id> --delivery <file> [--base branch] [--draft]
+                                    Create or reuse a PR for the clean pushed branch
   groundwork view pr [number-or-url]  Read published verification history for a PR
   groundwork view guide [query]   Find behaviours, invariants, and their checks
   groundwork map [feature]        Show recorded feature dependencies and pointers
@@ -101,21 +106,33 @@ function localRecord(result) {
   }, assessment, status: result.status || assessment.status });
 }
 
-function publicationOptions(args) {
+function publicationOptions(args, create = false) {
   let reference;
   let id;
+  let delivery;
+  let base;
+  let draft = false;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (arg === "--run") {
       ensure(!id && text(args[index + 1]) && /^[a-zA-Z0-9_-]+$/.test(args[index + 1]), "--run needs one run identifier.");
       id = args[++index];
+    } else if (arg === "--delivery") {
+      ensure(!delivery && text(args[index + 1]) && !args[index + 1].startsWith("-"), "--delivery needs one JSON brief file.");
+      delivery = args[++index];
+    } else if (arg === "--base" && create) {
+      ensure(!base && text(args[index + 1]) && !args[index + 1].startsWith("-"), "--base needs one branch.");
+      base = args[++index];
+    } else if (arg === "--draft" && create) {
+      draft = true;
     } else {
-      ensure(!arg.startsWith("-") && reference === undefined, "Use groundwork publish pr [number-or-url] --run <id>.");
+      ensure(!create && !arg.startsWith("-") && reference === undefined, "Use groundwork publish pr [number-or-url] --run <id> [--delivery <file>].");
       reference = arg;
     }
   }
   ensure(id, "Publishing requires an explicit --run <id>; use the run ID from groundwork verify.");
-  return { reference, id };
+  ensure(!create || delivery, "Creating a PR requires --delivery <file>.");
+  return { reference, id, delivery, base, draft, create };
 }
 
 function decisionLinks(target, record, revision) {
@@ -124,25 +141,84 @@ function decisionLinks(target, record, revision) {
       .filter(Boolean).join("/").split("/").map(encodeURIComponent).join("/")}`]));
 }
 
-async function publishPR(root, { reference, id }) {
+async function createTarget(root, requested, record, directory, current) {
+  const repository = resolveRepository({ cwd: root });
+  const api = githubAPI(repository, { cwd: root });
+  const path = `/repos/${repository.owner}/${repository.repo}`;
+  const branch = git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]).toString().trim();
+  ensure(branch, "Create a PR from a named, pushed branch.");
+  const remote = (await requestGitHub(api, "GET", `${path}/branches/${encodeURIComponent(branch)}`)).data;
+  ensure(remote.commit?.sha === current.currentSource.revision, "Push the verified branch before creating its PR.");
+  const query = new URLSearchParams({ state: "open", head: `${repository.owner}:${branch}`, per_page: "100" });
+  if (requested.base) query.set("base", requested.base);
+  const existing = await api.paginate(`${path}/pulls?${query}`);
+  ensure(existing.length <= 1, "More than one open PR matches this branch. Use publish pr with an explicit PR.");
+  let pull = existing[0];
+  let changed;
+  if (pull) changed = projectChangedPaths(await api.paginate(`${path}/pulls/${pull.number}/files?per_page=100`), record.run.projectPath);
+  else {
+    const base = requested.base || repository.defaultBranch;
+    ensure(base !== branch, "The PR base and head must be different branches.");
+    const remoteBase = (await requestGitHub(api, "GET", `${path}/branches/${encodeURIComponent(base)}`)).data;
+    const mergeBase = git(root, ["merge-base", "HEAD", remoteBase.commit.sha]).toString().trim();
+    changed = changedFiles(root, mergeBase);
+  }
+  const delivery = prepareDelivery({ brief: readJSON(resolve(root, requested.delivery)), record, directory, changedPaths: changed });
+  if (!pull) pull = (await requestGitHub(api, "POST", `${path}/pulls`, { head: branch, base: requested.base || repository.defaultBranch,
+    title: delivery.brief.title, body: createDescription(delivery.initialDescription), draft: requested.draft })).data;
+  ensure(pull.head?.sha === remote.commit.sha && text(pull.html_url), `The PR head changed during creation. PR: ${pull.html_url || "URL unavailable"}. Retry publication for the current PR.`);
+  return { api, delivery, target: { ...repository, number: pull.number, headSha: pull.head.sha, url: pull.html_url } };
+}
+
+async function publishPR(root, requested) {
+  const { reference, id } = requested;
   const directory = join(evidenceStore(root).runs, id);
   const result = validateLocalRun(readJSON(join(directory, "result.json")), id);
   const record = localRecord(result);
   const config = loadConfig(root);
   const current = reassessRun({ root, directory, source: result.source, finishedAt: result.finishedAt,
     assessment: result, config });
-  const target = resolvePullRequest(reference, { cwd: root });
+  if (requested.delivery) {
+    const repositoryRoot = git(root, ["rev-parse", "--show-toplevel"]).toString().trim();
+    ensure(sourceMatches(result.source, current.currentSource) && !source(repositoryRoot).dirty && result.finishedAt,
+      "PR delivery requires a completed run and matching clean source. Commit and push the verified content first.");
+  }
+  let target;
+  let api;
+  let delivery;
+  if (requested.create) ({ target, api, delivery } = await createTarget(root, requested, record, directory, current));
+  else {
+    target = resolvePullRequest(reference, { cwd: root });
+    api = githubAPI(target, { cwd: root });
+    if (requested.delivery) {
+      const files = await api.paginate(`/repos/${target.owner}/${target.repo}/pulls/${target.number}/files?per_page=100`);
+      delivery = prepareDelivery({ brief: readJSON(resolve(root, requested.delivery)), record, directory,
+        changedPaths: projectChangedPaths(files, record.run.projectPath) });
+    }
+  }
   const matches = sourceMatches(result.source, current.currentSource) && !current.currentSource.dirty &&
     current.currentSource.revision === target.headSha;
-  const published = await publishRecord({ api: githubAPI(target, { cwd: root }), target, record,
-    assessment: current.assessment, status: current.assessment.status, sourceMatches: matches,
-    links: { decisions: decisionLinks(target, record, target.headSha) } });
+  const receipts = join(directory, "publications");
+  mkdirSync(receipts, { recursive: true });
+  const receiptPath = join(receipts, `${randomUUID()}.json`);
+  let published;
+  try {
+    published = await publishRecord({ api, target, record, delivery,
+      assessment: current.assessment, status: current.assessment.status, sourceMatches: matches,
+      links: { decisions: decisionLinks(target, record, target.headSha) } });
+    writeJSON(receiptPath, published);
+  } catch (error) {
+    writeJSON(receiptPath, { status: "error", runId: id, pullUrl: target.url, error: error.message });
+    throw new Error(`PR: ${target.url}\nPublication failed: ${error.message}\nRetry: groundwork publish pr ${target.url} --run ${id}${requested.delivery ? ` --delivery ${JSON.stringify(requested.delivery)}` : ""}`, { cause: error });
+  }
   if (published.skipped) {
     console.log(`INCONCLUSIVE — ${published.skipped}`);
+    console.log(`PR: ${target.url}`);
     return 2;
   }
   console.log(`${published.publication.status.toUpperCase()} — published run ${id} to ${target.url}`);
   console.log(`Record (${published.transport}): ${published.url}`);
+  for (const artifact of published.artifacts.slice(1)) console.log(`${artifact.label}: ${artifact.url}`);
   for (const problem of published.publication.assessment.problems) console.log(`  ${problem}`);
   if (published.superseded) console.log("A newer verification attempt determines the PR commit status.");
   return exitCode(published.publication.status);
@@ -361,8 +437,8 @@ async function main() {
     process.exitCode = await viewPR(args[1]);
     return;
   }
-  if (command === "publish" && args[0] === "pr") {
-    const requested = publicationOptions(args.slice(1));
+  if (["publish", "create"].includes(command) && args[0] === "pr") {
+    const requested = publicationOptions(args.slice(1), command === "create");
     process.exitCode = await publishPR(projectRoot(), requested);
     return;
   }

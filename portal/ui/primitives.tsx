@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import type { RunSummary } from "./data";
 import { StructuredValue } from "./structured";
 
 type IconName = "check" | "cross" | "pause" | "chevron" | "search" | "file" | "image" | "video" | "download" | "branch" | "history" | "refresh" | "arrow" | "folder";
@@ -74,10 +73,24 @@ export function Empty({ title, children, heading: Heading = "h2" }: { title: str
   return <div className="empty-state"><Icon name="folder" /><Heading>{title}</Heading><div>{children}</div></div>;
 }
 
-export function Problems({ problems, title = "Saved report notes" }: { problems: string[]; title?: string }) {
+export function Problems({ problems, title = "Saved report notes", collapsible = false }: { problems: string[]; title?: string; collapsible?: boolean }) {
   const unique = [...new Set(problems.filter(Boolean))];
   if (!unique.length) return null;
-  return <section className="notice" aria-label={title}><h3>{title}</h3><ul>{unique.map((problem, index) => <li key={index}>{problem}</li>)}</ul></section>;
+  const list = <ul>{unique.map((problem, index) => <li key={index}>{problem}</li>)}</ul>;
+  if (collapsible) return <details className="notice notice-compact" aria-label={title}>
+    <summary><span className="notice-dot" aria-hidden="true" /><span className="notice-title">{title}</span><span className="quiet-count">{unique.length} {unique.length === 1 ? "note" : "notes"}</span><Icon name="chevron" className="disclosure-chevron" /></summary>
+    {list}
+  </details>;
+  return <section className="notice" aria-label={title}><h3>{title}</h3>{list}</section>;
+}
+
+export function Meter({ label, segments }: { label: string; segments: { label: string; count: number; tone: string }[] }) {
+  const total = segments.reduce((sum, segment) => sum + segment.count, 0);
+  return <div className="meter" role="group" aria-label={label}>
+    <div className="meter-heading"><span>{label}</span><span className="quiet-count">{total}</span></div>
+    <div className="meter-bar" aria-hidden="true">{segments.filter(segment => segment.count > 0).map(segment => <span key={segment.label} className={`meter-segment segment-${segment.tone}`} style={{ flexGrow: segment.count }} />)}</div>
+    <div className="meter-legend">{segments.map(segment => <span key={segment.label} className={segment.count ? undefined : "is-zero"}><i className={`count-dot segment-${segment.tone}`} />{segment.count} {segment.label}</span>)}</div>
+  </div>;
 }
 
 export function Context({ values, label = "Recorded context" }: { values?: Record<string, unknown>; label?: string }) {
@@ -85,14 +98,6 @@ export function Context({ values, label = "Recorded context" }: { values?: Recor
   return <details className="context-details"><summary>{label}<Icon name="chevron" /></summary>
     <StructuredValue value={values} />
   </details>;
-}
-
-export function Counts({ checks }: { checks: RunSummary["checks"] }) {
-  return <div className="counts" role="group" aria-label="Check counts">
-    <span><i className="count-dot success-dot" />{checks.passed} passed</span>
-    <span><i className="count-dot failure-dot" />{checks.failed} failed</span>
-    <span><i className="count-dot warning-dot" />{checks.inconclusive} inconclusive</span>
-  </div>;
 }
 
 export function Loading({ label = "Loading saved run…" }: { label?: string }) {

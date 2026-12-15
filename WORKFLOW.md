@@ -8,7 +8,7 @@
 2. **Choose how to prove it.** Find the real path and existing checks; define success assertions before changing the implementation. Once the target and flow are known, batch deterministic multi-step browser, device, API, or CLI verification in an existing driver/test or the smallest script before executing—even on the first run. Keep interactive discovery bounded to unknowns and preserve sequential stateful order. For a bug, reproduce the reported failure when possible.
 3. **Make the smallest suitable change.** Follow the project's established patterns. Promote meaningful durable choices from task notes into decision records before final verification. Complete a coherent batch, then check it. Resolve relevant failures autonomously and give brief updates at meaningful milestones or blockers.
 4. **Verify and review.** Submit selected checks and any saved plan in one run. Groundwork adds plan-bound checks, required checks and active invariants; eligible deterministic checks may reuse matching receipts. Inspect assertions, evidence and the complete diff for missed requirements, regressions, unnecessary complexity and unrelated changes. Use `--fresh` when a new execution is needed. Stop when the requested outcome and required checks are satisfied.
-5. **Hand back the result.** Keep the local verification record and state what works, the evidence, and any remaining gaps. Publish the record as part of PR delivery under existing permissions and approval rules; local-only tasks stay local. Include requested delivery state: commits, pushes, PRs, or releases. Resolve every explicit deliverable or explain its blocker.
+5. **Hand back the result.** Keep the local verification record and state what works, the evidence, and any remaining gaps. For PR creation or delivery, use [deliver-pr](skills/deliver-pr/SKILL.md) to have Groundwork create or update the PR description and artifacts. Read back the published result. Follow existing permissions; local-only tasks stay local. Include requested delivery state: commits, pushes, PRs, or releases. Close every original requirement with its outcome and evidence, or explain its blocker.
 
 ## What confidence means
 
@@ -35,7 +35,7 @@ The CLI reports execution outcomes as passed, failed, or inconclusive. The agent
 ### Match evidence to the claim
 
 - **Behaviour:** exercise the user flow, API, or CLI through its real entry point and check the result. For a bug, use the same reproduction before and after the fix where feasible.
-- **UI:** view the rendered screen at the relevant viewport and inspect interaction and states. Check supplied references for hierarchy, alignment, spacing, and content.
+- **UI:** view the rendered screen at the relevant viewport and inspect interaction and states. Check supplied references for hierarchy, alignment, spacing, and content. For PR delivery, plan before captures while the original state is available. Retain matching before/current-after screenshots and inspect both.
 - **Code quality:** inspect how the diff fits the existing design, interfaces, ownership, and data flow. Use existing lint, types, and architectural checks for their enforced constraints.
 - **Performance:** measure the relevant workload before and after only when performance is part of the task or an observed concern.
 
@@ -73,7 +73,27 @@ Keep the final response short, for example:
 
 > Theme selection now survives restart. The persistence scenario executed and passed; required checks reused matching receipts. The restarted screen was inspected. Evidence: run `<id>` and its portal link. Firefox was not exercised. Changes are local; not pushed.
 
-Use the invocation's own run ID with `groundwork view report <id>`, rather than assuming the latest pointer still names it. State whether supporting evidence was newly executed or reused. To share it, use `groundwork publish pr [number-or-url] --run <id>`; `groundwork view pr [number-or-url]` reads published verification. Publication reassesses the run against the target source without rewriting its original snapshot. In CI, link retained evidence paths or uploaded artifacts when available.
+Use the invocation's own run ID with `groundwork view report <id>`, rather than assuming the latest pointer still names it. State whether supporting evidence was newly executed or reused. Publication reassesses the run against the target source without rewriting its original snapshot. In CI, link retained evidence paths or uploaded artifacts when available.
+
+### PR delivery
+
+The agent supplies a [delivery brief](skills/deliver-pr/references/delivery.md) and selects inspected evidence from the saved run. Groundwork owns rendering, publication, and the PR description:
+
+```text
+groundwork create pr --run <id> --delivery <file> [--base branch] [--draft]
+groundwork publish pr [number-or-url] --run <id> --delivery <file>
+groundwork view pr [number-or-url]
+```
+
+Create uses the pushed branch and reuses its PR when one exists. A new PR takes the brief title and a marked initial description. Publish updates the managed body section while preserving the existing title and outside text. Neither command silently commits, pushes, or reruns verification.
+
+Use one canonical report in HTML or Markdown. Omit `reportFormat` to inherit the existing managed type; the first report defaults to Markdown. An explicit incompatible format fails before uploads or deletion. Add a chaptered Markdown walkthrough that states the base/head commits, links actual changed files through pinned comparisons, and shows relevant current screenshots. For UI work, use selected before/after pairs in an interactive HTML slider. Identify baseline and viewport provenance in captions/alt text. Select only relevant recorded metrics; the brief can pair retained before/after scalars or omit charts with `[]`. It supplies no manual measurements or budgets. Do not use check runtime as product performance.
+
+Keep the PR description short: **What**, **Why**, **Changes**, **Verification**, and **Limitations** as needed. Place the most useful current after screenshot early in the description and link the full visual artifact. Keep detailed reports in the artifacts. Write human-facing text in Simplified Technical English.
+
+Read back the description and artifacts, inspect rendered evidence, and check links and target head. On updates, compare IDs with the previous publication receipt to confirm replacement of Groundwork's own stable artifacts. Remote version history and local run history remain. Generated documents and receipts stay in the external run store.
+
+`groundwork publish pr [number-or-url] --run <id>` preserves the report type, companions, and PR body. Full brief updates prune explicitly omitted owned slots only after the requested artifacts and description succeed. Report-only sharing supports a comment fallback, which does not satisfy a request for official artifacts. Keep delivery gaps distinct from verification outcomes. Published accounts do not create local reusable proof.
 
 ## Improving the framework
 

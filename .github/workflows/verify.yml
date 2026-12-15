@@ -11,6 +11,10 @@ on:
         description: Optional project-relative task plan; otherwise the agent prepares one from the PR
         default: ''
         type: string
+      delivery:
+        description: Optional project-relative delivery brief, available after verification
+        default: ''
+        type: string
       compare-base:
         description: Run comparison-enabled drivers against the PR base as well
         default: false
@@ -49,6 +53,7 @@ jobs:
     outputs:
       result: ${{ steps.verify.outputs.result }}
       verification-outcome: ${{ steps.verify.outcome }}
+      artifact-id: ${{ steps.evidence.outputs.artifact-id }}
       artifact-url: ${{ steps.evidence.outputs.artifact-url }}
       verifier-sha: ${{ steps.verifier.outputs.commit }}
     steps:
@@ -84,6 +89,7 @@ jobs:
           PR_VERIFY_SETUP: ${{ inputs.setup }}
           PR_VERIFY_CHECKS: ${{ inputs.checks }}
           PR_VERIFY_PLAN: ${{ inputs.plan }}
+          PR_VERIFY_DELIVERY: ${{ inputs.delivery }}
           PR_VERIFY_COMPARE_BASE: ${{ inputs.compare-base }}
           PR_VERIFY_ARTIFACTS: ${{ inputs.artifacts }}
           PR_VERIFY_OUTPUT: ${{ runner.temp }}/pr-verification
@@ -108,7 +114,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: read
+      contents: write
       pull-requests: write
       statuses: write
     steps:
@@ -121,19 +127,45 @@ jobs:
           path: verifier
           persist-credentials: false
 
+      - name: Download retained results and evidence
+        if: ${{ needs.verify.outputs.artifact-id != '' }}
+        uses: actions/download-artifact@v8.0.2
+        continue-on-error: true
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact-id }}
+          path: ${{ runner.temp }}/pr-verification
+
       - name: Publish the verification record
         uses: actions/github-script@v9.0.0
         env:
           RESULT_JSON: ${{ needs.verify.outputs.result }}
           ARTIFACT_URL: ${{ needs.verify.outputs.artifact-url }}
           VERIFICATION_CONCLUSION: ${{ needs.verify.outputs.verification-outcome || needs.verify.result }}
+          EVIDENCE_DIRECTORY: ${{ runner.temp }}/pr-verification
+          DELIVERY_REQUESTED: ${{ inputs.delivery != '' }}
         with:
           script: |
             const { publishComment } = await import(`${process.env.GITHUB_WORKSPACE}/verifier/pr-verification/scripts/report.mjs`);
-            await publishComment({
+            const deliveryRequested = process.env.DELIVERY_REQUESTED === 'true';
+            const published = await publishComment({
               github,
+              maskSecret: core.setSecret,
               context,
               raw: process.env.RESULT_JSON,
               artifactUrl: process.env.ARTIFACT_URL,
               conclusion: process.env.VERIFICATION_CONCLUSION,
+              directory: process.env.EVIDENCE_DIRECTORY,
+              deliveryRequested,
             });
+            if (published.skipped) {
+              const label = deliveryRequested ? 'Requested PR delivery did not complete' : 'Verification publication skipped';
+              core.warning(`${label}: ${published.skipped}`);
+            }
+
+      - name: Retain delivery and publication receipts
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: pr-delivery-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pr-verification/delivery
+          if-no-files-found: ignore

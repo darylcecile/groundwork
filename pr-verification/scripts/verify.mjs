@@ -27,6 +27,7 @@ const result = {
   planning: pending("planning.log"), verification: assess({ problems: ["A verification plan is not available."] }),
   status: "inconclusive", setup: pending("setup.log"), checks: pending("checks.log"),
   agent: { execution: pending("agent.log"), summary: "Behaviour verification has not completed.", checks: [], gaps: [] },
+  ...(process.env.PR_VERIFY_DELIVERY ? { deliveryStaging: { status: "pending" } } : {}),
   problems: [],
 };
 
@@ -36,7 +37,7 @@ function save() {
   writeJSON(join(output, "result.json"), result);
   writeFileSync(join(output, "report.md"), renderRecord(makePRRecord(result)));
   const compact = { ...result, verification: { ...result.verification,
-    checks: result.verification.checks.map(({ trials, baseline, observations, ...check }) => check) } };
+    checks: makePRRecord(result).checks } };
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `result=${JSON.stringify(compact)}\n`);
 }
 
@@ -217,6 +218,17 @@ try {
   result.verification = assess({ plan, ...retained,
     problems: [...result.problems, ...result.agent.gaps], context: context.environment });
   result.finishedAt = new Date().toISOString();
+  if (process.env.PR_VERIFY_DELIVERY) {
+    try {
+      ensure(safePath(process.env.PR_VERIFY_DELIVERY), "The delivery brief must be a project-relative JSON file.");
+      const brief = readJSON(within(cwd, resolve(cwd, process.env.PR_VERIFY_DELIVERY)));
+      writeJSON(join(output, "delivery-brief.json"), brief);
+      result.deliveryStaging = { status: "staged" };
+    } catch (error) {
+      result.deliveryStaging = { status: "error", error: `Could not stage the requested delivery brief: ${error.message}` };
+      console.error(result.deliveryStaging.error);
+    }
+  }
   save();
 } catch (error) {
   result.problems.push(error.message);

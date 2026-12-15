@@ -1,5 +1,10 @@
-import { expect, test } from "bun:test";
-import { assess } from "../lib/model.mjs";
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { assess, capture } from "../lib/model.mjs";
+import { prepareDelivery } from "../lib/pr-delivery.mjs";
+import { createDescription } from "../lib/pr-description.mjs";
 import { makeRecord, parseRecord, renderRecord } from "../lib/report.mjs";
 import { listRecords, publishRecord, statusContext } from "../lib/pr-records.mjs";
 
@@ -10,6 +15,8 @@ const commentPath = `${base}/issues/42/comments`;
 const author = { id: 17, login: "verification[bot]", type: "Bot" };
 const other = { id: 18, login: "another[bot]", type: "Bot" };
 const httpError = (status, message = `HTTP ${status}`, headers = {}) => Object.assign(new Error(message), { status, headers });
+const directories = [];
+afterEach(() => { for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true }); });
 
 function run(id = "run-1", status = "passed", startedAt = "2026-11-16T12:00:00Z") {
   const assessment = assess({
@@ -27,33 +34,58 @@ function server({ unavailable = null, writeError = null, commentError = null } =
   const comments = [];
   const calls = [];
   const states = [];
-  const pull = { number: 42, head: { sha: target.headSha }, html_url: "https://github.com/consumer/project/pull/42" };
+  const versions = new Map();
+  const uploads = [];
+  const pull = { number: 42, head: { sha: target.headSha }, base: { sha: "base-commit", repo: { id: 125 } },
+    html_url: "https://github.com/consumer/project/pull/42" };
   let nextId = 1;
   const api = {
     async paginate(path) {
       calls.push({ method: "paginate", path });
-      if (path === `${pullPath}/artifacts?per_page=100`) {
+      if (path === `${pullPath}/artifacts?commit_oid=all&per_page=100`) {
         if (unavailable) throw unavailable;
-        return artifacts.flat();
+        return structuredClone(artifacts.flat());
       }
-      if (path === `${commentPath}?per_page=100`) return comments.flat();
+      if (path === `${commentPath}?per_page=100`) return structuredClone(comments.flat());
       if (path === `${base}/commits/${pull.head.sha}/statuses?per_page=100`) return states.slice().reverse();
       throw new Error(`Unexpected pagination: ${path}`);
     },
     async request(method, path, body) {
       calls.push({ method, path, body });
-      if (method === "GET" && path === pullPath) return { status: 200, data: pull };
+      if (method === "GET" && path === pullPath) return { status: 200, data: structuredClone(pull) };
+      if (method === "GET" && path === base) return { status: 200, data: { id: 125 } };
+      if (method === "GET" && path.startsWith(`${pullPath}/artifacts/`)) {
+        const number = Number(path.split("/").at(-1).split("?")[0]);
+        return { status: 200, data: { versions: versions.get(number) || [], has_next_page: false } };
+      }
+      if (method === "PATCH" && path === pullPath) { Object.assign(pull, body); return { status: 200, data: pull }; }
       if (method === "POST" && path === `${base}/statuses/${target.headSha}`) {
         states.push(body);
         return { status: 201, data: { creator: author, ...body } };
       }
       if (method === "PUT" && path.startsWith(`${pullPath}/artifacts/`)) {
-        if (writeError) throw writeError;
+        if (typeof writeError === "function") writeError(path, body);
+        else if (writeError) throw writeError;
         const name = decodeURIComponent(path.split("/").at(-1));
         let item = artifacts.flat().find(item => item.name === name && item.creator.id === author.id);
-        if (!item) { item = { id: nextId++, name, creator: author }; artifacts.push(item); }
+        if (!item) { const number = nextId++; item = { id: number + 1000, number, name, creator: author }; artifacts.push(item); }
+        if (item.type && item.type !== body.type) throw httpError(409, "Artifact type is immutable");
         Object.assign(item, body);
+        const previous = versions.get(item.number) || [];
+        versions.set(item.number, [{ ...body, name, version: previous.length + 1, created_at: new Date().toISOString() }, ...previous]);
         return { status: 200, data: item };
+      }
+      if (method === "DELETE" && path.startsWith(`${pullPath}/artifacts/`)) {
+        const index = artifacts.findIndex(item => item.number === Number(path.split("/").at(-1)));
+        if (index < 0) throw httpError(404);
+        artifacts.splice(index, 1);
+        return { status: 204, data: null };
+      }
+      if (method === "DELETE" && path.startsWith(`${base}/issues/comments/`)) {
+        const index = comments.findIndex(item => item.id === Number(path.split("/").at(-1)));
+        if (index < 0) throw httpError(404);
+        comments.splice(index, 1);
+        return { status: 204, data: null };
       }
       if (method === "POST" && path === commentPath) {
         if (commentError) throw commentError;
@@ -70,8 +102,9 @@ function server({ unavailable = null, writeError = null, commentError = null } =
       }
       throw new Error(`Unexpected request: ${method} ${path}`);
     },
+    async uploadAsset(asset) { uploads.push(asset); return `https://github.com/user-attachments/assets/image-${uploads.length}`; },
   };
-  return { api, artifacts, comments, calls, states, pull,
+  return { api, artifacts, comments, calls, states, pull, versions, uploads, enableArtifacts: () => { unavailable = null; },
     failWrites: error => { writeError = error; }, failComments: error => { commentError = error; } };
 }
 
@@ -86,7 +119,7 @@ test("artifact and fallback publish the same frozen record and current assessmen
   expect(artifactPayload.record).toEqual(input.record);
   expect(commentPayload.record).toEqual(artifactPayload.record);
   expect(commentPayload.publication.assessment).toEqual(artifactPayload.publication.assessment);
-  expect(first).toMatchObject({ transport: "artifact", status: "success", url: artifact.pull.html_url });
+  expect(first).toMatchObject({ transport: "artifact", status: "success", url: `${artifact.pull.html_url}/artifacts/1` });
   expect(second).toMatchObject({ transport: "comment", status: "success", url: fallback.comments[0].html_url });
   expect(artifact.states.map(item => item.state)).toEqual(["pending", "success"]);
   expect(artifact.states.every(item => item.context === statusContext)).toBe(true);
@@ -96,7 +129,7 @@ test("artifact and fallback publish the same frozen record and current assessmen
 });
 
 test.each([403, 404])("an unavailable artifact write (HTTP %s) uses the owned comment transport", async status => {
-  const value = server({ writeError: httpError(status) });
+  const value = server({ writeError: httpError(status, "Artifact preview is unavailable") });
   const result = await publishRecord({ api: value.api, target, ...run() });
   expect(result.transport).toBe("comment");
   expect(parseRecord(value.comments[0].body).record.run.id).toBe("run-1");
@@ -108,18 +141,19 @@ test("same-run artifact retries update their own identity, and new runs retain p
   const input = run();
   await publishRecord({ api: value.api, target, ...input });
   const first = structuredClone(value.artifacts[0]);
-  const foreign = { ...first, id: 99, creator: other };
+  const foreign = { ...first, id: 99, number: 99, creator: other };
   value.artifacts.unshift(foreign);
   await publishRecord({ api: value.api, target, ...input });
   expect(value.artifacts).toHaveLength(2);
   expect(value.artifacts[1].id).toBe(first.id);
-  expect(foreign).toEqual({ ...first, id: 99, creator: other });
+  expect(foreign).toEqual({ ...first, id: 99, number: 99, creator: other });
   await publishRecord({ api: value.api, target, ...run("run-2", "failed", "2026-11-16T13:00:00Z") });
-  expect(value.artifacts).toHaveLength(3);
+  expect(value.artifacts).toHaveLength(2);
   expect(value.states.at(-1).state).toBe("failure");
   const retry = await publishRecord({ api: value.api, target, ...input });
   expect(retry).toMatchObject({ superseded: true, status: "failure" });
-  expect(parseRecord(value.artifacts[2].body).record.status).toBe("failed");
+  expect(parseRecord(value.artifacts[1].body).record.status).toBe("failed");
+  expect((await listRecords({ api: value.api, target })).records.some(item => item.record.run.id === "run-1")).toBe(true);
 });
 
 test("comment retries use payload run identity and server author across all pages", async () => {
@@ -137,7 +171,7 @@ test("comment retries use payload run identity and server author across all page
   await publishRecord({ api: value.api, target, ...run("run-2", "failed", "2026-11-16T13:00:00Z") });
   const retry = await publishRecord({ api: value.api, target, ...input });
   expect(retry).toMatchObject({ superseded: true, status: "failure" });
-  expect(value.comments.flat()).toHaveLength(3);
+  expect(value.comments.flat()).toHaveLength(2);
 });
 
 test("a refreshed assessment is published separately from the original passing record", async () => {
@@ -164,11 +198,11 @@ test("an incomplete result without run timestamps supersedes an earlier pass and
   await publishRecord({ api: value.api, target, ...run("newer", "failed", new Date(Date.now() + 1000).toISOString()) });
   const retry = await publishRecord({ api: value.api, target, ...input });
   expect(retry).toMatchObject({ status: "failure", superseded: true });
-  expect(retry.publication.publishedAt).toBe(first.publication.publishedAt);
+  expect(retry.skipped).toContain("newer verification attempt");
 });
 
 test.each([
-  httpError(401), httpError(429), httpError(403, "API rate limit exceeded"),
+  httpError(401), httpError(403, "Resource not accessible by integration"), httpError(404, "Not Found"), httpError(429), httpError(403, "API rate limit exceeded"),
   httpError(503), new Error("Connection reset after write"),
 ])("authentication, throttling and uncertain artifact writes remain explicit failures: %s", async error => {
   const value = server({ writeError: error });
@@ -177,11 +211,18 @@ test.each([
   expect(value.comments).toHaveLength(0);
 });
 
-test("a read failure after pending clears an earlier success instead of silently publishing elsewhere", async () => {
-  const value = server({ unavailable: httpError(401, "Bad credentials") });
+test("a failed freshness read leaves pending in place instead of replacing an unknown winner", async () => {
+  const value = server();
+  const paginate = value.api.paginate;
+  value.api.paginate = async path => {
+    if (value.states.at(-1)?.state === "pending" && path.includes("/artifacts?")) throw httpError(401, "Bad credentials");
+    return paginate(path);
+  };
   value.states.push({ state: "success" });
   await expect(publishRecord({ api: value.api, target, ...run() })).rejects.toThrow("Bad credentials");
-  expect(value.states.map(item => item.state)).toEqual(["success", "pending", "error"]);
+  expect(value.states.map(item => item.state)).toEqual(["success", "pending"]);
+  expect(value.comments).toHaveLength(0);
+  expect(value.artifacts).toHaveLength(0);
 });
 
 test("discovery exposes a failed publication even when its only retained record is an older pass", async () => {
@@ -219,52 +260,47 @@ test.each(["artifact", "comment"])("an older retry preserves a newer unpublished
   expect(value.states.at(-1).state).toBe("success");
 });
 
-test("fallback comments replace stale same-author artifact views while preserving other runs and authors", async () => {
-  const value = server();
+test("fallback comments use one owned slot and migrate to an artifact when the preview becomes available", async () => {
+  const value = server({ unavailable: httpError(404) });
   const older = run("older", "passed", "2026-11-16T11:00:00Z");
   const current = run("current", "passed", "2026-11-16T12:00:00Z");
   await publishRecord({ api: value.api, target, ...older });
   await publishRecord({ api: value.api, target, ...current });
-  const oldArtifact = structuredClone(value.artifacts[1]);
-  value.artifacts.push({ ...oldArtifact, id: 99, creator: other });
-  value.failWrites(httpError(403));
-  const assessment = assess({ ...current.assessment, problems: ["The retained evidence is no longer applicable."] });
-  await publishRecord({ api: value.api, target, ...current, assessment });
-  expect(parseRecord(value.artifacts[1].body).publication.status).toBe("passed");
-  const firstView = await listRecords({ api: value.api, target });
-  expect(firstView.records[0]).toMatchObject({ status: "inconclusive", source: { type: "comment", author } });
-  expect(firstView.records).toHaveLength(3);
-  expect(firstView.records.find(item => item.source.author.id === other.id).record.run.id).toBe("current");
-  expect(firstView.records.find(item => item.record.run.id === "older").status).toBe("passed");
-  const active = value.comments[0];
-  active.updated_at = "2026-11-16T13:00:00Z";
-  value.comments.push({ ...active, id: 100, body: oldArtifact.body, updated_at: "2026-11-16T12:00:00Z" });
-  const updatedView = await listRecords({ api: value.api, target });
-  expect(updatedView.records[0]).toMatchObject({ status: "inconclusive", source: { id: active.id, type: "comment" } });
-  value.failWrites(null);
+  expect(value.comments).toHaveLength(1);
+  const foreign = { ...value.comments[0], id: 99, user: other };
+  value.comments.push(foreign);
+  value.enableArtifacts();
+  await publishRecord({ api: value.api, target, ...current });
+  expect(value.artifacts).toHaveLength(1);
+  expect(value.comments).toEqual([foreign]);
+  expect(parseRecord(value.artifacts[0].body).record.run.id).toBe("current");
   const retry = await publishRecord({ api: value.api, target, ...older });
-  expect(retry).toMatchObject({ status: "error", superseded: true });
+  expect(retry).toMatchObject({ status: "success", superseded: true });
 });
 
-test("a failed initial PR lookup invalidates earlier green on the known expected SHA", async () => {
+test("a failed initial PR lookup reports the error without writing a status when freshness remains unknown", async () => {
   const value = server();
   await publishRecord({ api: value.api, target, ...run() });
+  const states = structuredClone(value.states);
   const request = value.api.request;
   value.api.request = (method, path, body) => method === "GET" && path === pullPath
     ? Promise.reject(new Error("PR lookup failed")) : request(method, path, body);
   await expect(publishRecord({ api: value.api, target, ...run("new-failed", "failed", "2026-11-16T13:00:00Z") }))
     .rejects.toThrow("PR lookup failed");
-  expect(value.states.at(-1).state).toBe("error");
+  expect(value.states).toEqual(states);
   expect(value.artifacts).toHaveLength(1);
-  value.api.request = request;
-  const retry = await publishRecord({ api: value.api, target, ...run() });
-  expect(retry).toMatchObject({ status: "error", superseded: true });
 });
 
 test("preflight failure reports when its failure status cannot be written", async () => {
   const value = server();
   await publishRecord({ api: value.api, target, ...run() });
-  value.api.request = async method => { throw new Error(method === "GET" ? "PR lookup failed" : "Status write unavailable"); };
+  const request = value.api.request;
+  let first = true;
+  value.api.request = async (method, path, body) => {
+    if (first) { first = false; throw new Error("PR lookup failed"); }
+    if (method === "POST") throw new Error("Status write unavailable");
+    return request(method, path, body);
+  };
   await expect(publishRecord({ api: value.api, target, ...run("new-failed", "failed", "2026-11-16T13:00:00Z") }))
     .rejects.toThrow("PR lookup failed; could not mark publication failure: Status write unavailable");
   expect(value.artifacts).toHaveLength(1);
@@ -288,7 +324,7 @@ test("read-only discovery retains all pages, source authors, historical labels a
   expect(result.records[0].source).toMatchObject({ type: "comment", id: 202, author });
   expect(result.records[1].diagnostics.join(" ")).toContain("Historical record");
   expect(result.diagnostics).toContain("Malformed Groundwork record in comment 201.");
-  expect(value.calls.map(item => item.method)).toEqual(["GET", "paginate", "paginate", "paginate"]);
+  expect(value.calls.every(item => ["GET", "paginate"].includes(item.method))).toBe(true);
 });
 
 test("a moved PR head is detected before a record or status is written", async () => {
@@ -297,4 +333,258 @@ test("a moved PR head is detected before a record or status is written", async (
   const result = await publishRecord({ api: value.api, target, ...run() });
   expect(result.skipped).toContain("newer head");
   expect(value.calls.map(item => item.method)).toEqual(["GET"]);
+});
+
+function deliveryFixture(reportFormat = "markdown") {
+  const directory = mkdtempSync(join(process.env.VERIFY_TEST_TMPDIR || tmpdir(), "groundwork-delivery-"));
+  directories.push(directory);
+  mkdirSync(join(directory, "ui"));
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");
+  for (const path of ["ui/before.png", "ui/current.png", "ui/replaced.png"]) writeFileSync(join(directory, path), png);
+  const input = run();
+  const artifacts = ["ui/before.png", "ui/current.png", "ui/replaced.png"].map(path => capture(directory, path));
+  input.record.checks[0].artifacts = artifacts;
+  input.assessment.checks[0].artifacts = artifacts;
+  const brief = { version: 1, title: "Deliver current UI evidence", summary: "Show the current verified interface.", why: "Reviewers need the current evidence.",
+    changes: ["Publish the current screenshot."], limitations: [], reportFormat, hero: "interface",
+    visuals: [{ id: "interface", title: "Current interface", summary: "Compare the retained states.", files: ["src/view.ts"],
+      before: { path: "ui/before.png", alt: "Previous interface" }, after: { path: "ui/current.png", alt: "Current interface" } }],
+    chapters: [{ title: "Read the view", summary: "Review the updated view and its current screenshot.", files: ["src/view.ts"], visuals: ["interface"] }] };
+  const prepare = () => prepareDelivery({ brief, record: input.record, directory, changedPaths: ["src/view.ts"] });
+  return { input, brief, directory, prepare };
+}
+
+test("delivery publishes documented stable slots, one current screenshot upload, and a generated description", async () => {
+  const value = server();
+  const fixture = deliveryFixture("html");
+  const delivery = fixture.prepare();
+  const published = await publishRecord({ api: value.api, target, ...fixture.input, delivery });
+  expect(value.artifacts.map(item => [item.name, item.type, item.commit_oid])).toEqual([
+    ["groundwork-report", "embedded_html", target.headSha], ["groundwork-visual", "embedded_html", target.headSha],
+    ["groundwork-walkthrough", "generic", target.headSha],
+  ]);
+  expect(parseRecord(value.artifacts[0].body).record).toEqual(fixture.input.record);
+  expect(value.artifacts[1].body).toContain("data:image/png;base64,");
+  expect(value.artifacts[2].body).toContain(`https://github.com/consumer/project/compare/base-commit...${target.headSha}#diff-`);
+  expect(value.artifacts[2].body).toContain("https://github.com/user-attachments/assets/image-1");
+  expect(value.uploads.map(item => item.name)).toEqual(["current.png"]);
+  expect(value.pull.body).toContain("![Current interface](https://github.com/user-attachments/assets/image-1)");
+  expect(published.artifacts.map(item => item.url)).toEqual([1, 2, 3].map(number => `${value.pull.html_url}/artifacts/${number}`));
+  expect(JSON.parse(readFileSync(join(delivery.directory, "publication.json"), "utf8")).status).toBe("success");
+});
+
+test("partial delivery retains its receipt and reuses uploads and stable slots on retry", async () => {
+  const value = server({ writeError: path => { if (path.endsWith("groundwork-visual")) throw httpError(429, "Retry later"); } });
+  const fixture = deliveryFixture();
+  const first = fixture.prepare();
+  await expect(publishRecord({ api: value.api, target, ...fixture.input, delivery: first })).rejects.toThrow("Retry later");
+  const receipt = JSON.parse(readFileSync(join(first.directory, "publication.json"), "utf8"));
+  expect(receipt).toMatchObject({ status: "error", pullUrl: value.pull.html_url });
+  expect(receipt.artifacts.map(item => item.name)).toEqual(["groundwork-report"]);
+  const originalNumber = value.artifacts[0].number;
+  value.failWrites(null);
+  await publishRecord({ api: value.api, target, ...fixture.input, delivery: fixture.prepare() });
+  expect(value.uploads).toHaveLength(1);
+  expect(value.artifacts[0].number).toBe(originalNumber);
+  expect(value.artifacts).toHaveLength(3);
+});
+
+test("an explicit incompatible report format fails before uploads or document changes", async () => {
+  const value = server();
+  const fixture = deliveryFixture();
+  await publishRecord({ api: value.api, target, ...fixture.input, delivery: fixture.prepare() });
+  const original = structuredClone(value.artifacts[0]);
+  value.artifacts.push({ ...original, id: 9000, number: 90, creator: other });
+  const artifacts = structuredClone(value.artifacts);
+  const body = value.pull.body;
+  const versions = structuredClone(value.versions);
+  fixture.brief.reportFormat = "html";
+  value.calls.length = 0;
+  const uploads = value.uploads.length;
+  const delivery = fixture.prepare();
+  let builds = 0;
+  delivery.build = async () => { builds++; throw new Error("Must reject before delivery preparation"); };
+  await expect(publishRecord({ api: value.api, target, ...fixture.input, delivery })).rejects.toThrow('Use reportFormat: "markdown"');
+  expect(builds).toBe(0);
+  expect(value.uploads).toHaveLength(uploads);
+  expect(value.calls.filter(call => ["DELETE", "PUT", "PATCH"].includes(call.method))).toEqual([]);
+  expect(value.artifacts).toEqual(artifacts);
+  expect(value.versions).toEqual(versions);
+  expect(value.pull.body).toBe(body);
+  expect(value.states.at(-1).state).toBe("error");
+});
+
+test("report-only updates retain an HTML report number, history, companion artifacts and description links", async () => {
+  const value = server();
+  const fixture = deliveryFixture("html");
+  await publishRecord({ api: value.api, target, ...fixture.input, delivery: fixture.prepare() });
+  const report = structuredClone(value.artifacts[0]);
+  const companions = structuredClone(value.artifacts.slice(1));
+  const description = value.pull.body;
+  const uploads = value.uploads.length;
+  value.calls.length = 0;
+  await publishRecord({ api: value.api, target, ...run("report-refresh", "failed", "2026-11-16T13:00:00Z") });
+  expect(value.artifacts[0]).toMatchObject({ number: report.number, type: "embedded_html", commit_oid: target.headSha });
+  expect(parseRecord(value.artifacts[0].body).record.run.id).toBe("report-refresh");
+  expect(value.versions.get(report.number)).toHaveLength(2);
+  expect(value.artifacts.slice(1)).toEqual(companions);
+  expect(value.pull.body).toBe(description);
+  expect(value.uploads).toHaveLength(uploads);
+  expect(value.calls.some(call => call.method === "DELETE" || call.method === "PATCH")).toBe(false);
+  for (const artifact of value.artifacts) expect(description).toContain(`${value.pull.html_url}/artifacts/${artifact.number}`);
+});
+
+test("a brief with no format inherits HTML and full delivery prunes only omitted owned companions", async () => {
+  const value = server();
+  const fixture = deliveryFixture("html");
+  await publishRecord({ api: value.api, target, ...fixture.input, delivery: fixture.prepare() });
+  const report = structuredClone(value.artifacts[0]);
+  const visual = value.artifacts.find(item => item.name === "groundwork-visual");
+  const foreign = { ...visual, id: 9000, number: 90, creator: other };
+  value.artifacts.push(foreign);
+  delete fixture.brief.reportFormat;
+  delete fixture.brief.hero;
+  fixture.brief.visuals = [];
+  fixture.brief.chapters[0].visuals = [];
+  const delivery = fixture.prepare();
+  expect(delivery.reportFormat).toBeUndefined();
+  await publishRecord({ api: value.api, target, ...fixture.input, delivery });
+  expect(value.artifacts[0]).toMatchObject({ number: report.number, type: "embedded_html" });
+  expect(value.versions.get(report.number)).toHaveLength(2);
+  expect(value.artifacts.some(item => item.number === visual.number)).toBe(false);
+  expect(value.artifacts.find(item => item.number === 90)).toEqual(foreign);
+  expect(value.pull.body).not.toContain(`${value.pull.html_url}/artifacts/${visual.number}`);
+});
+
+test("delivery appends one owned section and preserves a reused PR title and text on both sides", async () => {
+  const value = server();
+  const fixture = deliveryFixture();
+  value.pull.title = "Keep the maintainer's title";
+  const prefix = "Closes #123.\n\nKeep this release instruction.\n";
+  const suffix = "\n\nReviewer instruction: keep the migration order.\n";
+  value.pull.body = prefix;
+  await publishRecord({ api: value.api, target, ...fixture.input, delivery: fixture.prepare() });
+  value.pull.body += suffix;
+  fixture.brief.summary = "Show the revised delivery explanation.";
+  await publishRecord({ api: value.api, target, ...fixture.input, delivery: fixture.prepare() });
+  expect(value.pull.title).toBe("Keep the maintainer's title");
+  expect(value.pull.body.startsWith(`${prefix}\n\n<!-- groundwork-description:start -->`)).toBe(true);
+  expect(value.pull.body.endsWith(suffix)).toBe(true);
+  expect(value.pull.body.match(/<!-- groundwork-description:start -->/g)).toHaveLength(1);
+  expect(value.pull.body).toContain("Show the revised delivery explanation");
+  expect(value.calls.filter(call => call.method === "PATCH" && call.path === pullPath).every(call => Object.keys(call.body).join() === "body")).toBe(true);
+});
+
+test("the initial creation helper uses the same section that publication replaces", async () => {
+  const value = server();
+  const fixture = deliveryFixture();
+  const delivery = fixture.prepare();
+  value.pull.title = fixture.brief.title;
+  value.pull.body = createDescription(delivery.initialDescription);
+  await publishRecord({ api: value.api, target, ...fixture.input, delivery });
+  expect(value.pull.body.match(/<!-- groundwork-description:start -->/g)).toHaveLength(1);
+  expect(value.pull.body.match(/## Verification/g)).toHaveLength(1);
+  expect(value.pull.body).toContain(`${value.pull.html_url}/artifacts/1`);
+});
+
+test.each([false, true])("a paused older build preserves the newer failed winner when resumed (build failure: %s)", async fail => {
+  const value = server();
+  const fixture = deliveryFixture();
+  const delivery = fixture.prepare();
+  const build = delivery.build;
+  const paused = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  delivery.build = async options => {
+    const bundle = await build(options);
+    paused.resolve();
+    await resume.promise;
+    if (fail) throw new Error("Older build failed after upload");
+    return bundle;
+  };
+  const older = publishRecord({ api: value.api, target, ...fixture.input, delivery });
+  await paused.promise;
+  await publishRecord({ api: value.api, target, ...run("newer-failed", "failed", "2026-11-16T13:00:00Z") });
+  const artifacts = structuredClone(value.artifacts);
+  const states = structuredClone(value.states);
+  value.calls.length = 0;
+  resume.resolve();
+  expect(await older).toMatchObject({ superseded: true, status: "failure" });
+  expect(value.artifacts).toEqual(artifacts);
+  expect(value.states).toEqual(states);
+  expect(value.calls.every(call => ["GET", "paginate"].includes(call.method))).toBe(true);
+  const receipt = JSON.parse(readFileSync(join(delivery.directory, "publication.json"), "utf8"));
+  expect(receipt).toMatchObject({ superseded: true, status: "failure", artifacts: [] });
+  if (fail) expect(receipt.error).toContain("Older build failed after upload");
+});
+
+test.each(["body", "head"])("CLI publication rechecks the initial %s after delivery preparation", async field => {
+  const value = server();
+  const fixture = deliveryFixture();
+  value.pull.body = "The original request.";
+  const delivery = fixture.prepare();
+  const build = delivery.build;
+  delivery.build = async options => {
+    const bundle = await build(options);
+    if (field === "body") value.pull.body = "The maintainer changed the request.";
+    else value.pull.head.sha = "new-head";
+    return bundle;
+  };
+  const result = await publishRecord({ api: value.api, target, ...fixture.input, delivery });
+  expect(result.skipped).toContain(field === "body" ? "request changed" : "newer head");
+  expect(value.artifacts).toHaveLength(0);
+  expect(value.states.map(item => item.state)).toEqual(["pending"]);
+});
+
+test.each(["cleanup", "status"])("a same-run event retries after a body PATCH and %s failure without local delivery receipts", async stage => {
+  const value = server();
+  const fixture = deliveryFixture();
+  value.pull.title = "Manual title";
+  value.pull.body = `Manual introduction.\n\n${createDescription("Initial generated text.\n")}\n\nCloses #123.\n`;
+  const expectedRequest = { title: value.pull.title, body: value.pull.body };
+  value.artifacts.push({ id: 1099, number: 99, name: `groundwork-${"a".repeat(24)}`, type: "generic", creator: author,
+    body: renderRecord(fixture.input.record) });
+  const request = value.api.request;
+  let failing = true;
+  value.api.request = async (method, path, body) => {
+    if (failing && ((stage === "cleanup" && method === "DELETE") || (stage === "status" && method === "POST" && body.state === "success"))) {
+      throw new Error(`Failed ${stage} after body PATCH`);
+    }
+    return request(method, path, body);
+  };
+  const first = fixture.prepare();
+  await expect(publishRecord({ api: value.api, target, ...fixture.input, expectedRequest, delivery: first })).rejects.toThrow(`Failed ${stage}`);
+  expect(value.pull.body).not.toBe(expectedRequest.body);
+  expect(value.pull.title).toBe(expectedRequest.title);
+  expect(value.states.at(-1).state).toBe("error");
+  expect(JSON.parse(readFileSync(join(first.directory, "publication.json"), "utf8")).artifacts).toHaveLength(3);
+  const numbers = value.artifacts.filter(item => item.number !== 99).map(item => item.number);
+  rmSync(join(fixture.directory, "delivery"), { recursive: true, force: true });
+  failing = false;
+  const result = await publishRecord({ api: value.api, target, ...fixture.input, expectedRequest, delivery: fixture.prepare() });
+  expect(result).toMatchObject({ status: "success", superseded: false });
+  expect(value.artifacts.map(item => item.number)).toEqual(numbers);
+  expect(value.pull.body.startsWith("Manual introduction.\n\n")).toBe(true);
+  expect(value.pull.body.endsWith("\n\nCloses #123.\n")).toBe(true);
+  expect(value.pull.body.match(/<!-- groundwork-description:start -->/g)).toHaveLength(1);
+
+  const generated = value.pull.body;
+  const states = structuredClone(value.states);
+  for (const edited of [generated + "A human added a release instruction.", generated.replace("## Why", "## Revised request")]) {
+    value.pull.body = edited;
+    value.calls.length = 0;
+    const skipped = await publishRecord({ api: value.api, target, ...fixture.input, expectedRequest, delivery: fixture.prepare() });
+    expect(skipped.skipped).toContain("request changed");
+    expect(value.pull.body).toBe(edited);
+    expect(value.states).toEqual(states);
+    expect(value.calls.every(call => ["GET", "paginate"].includes(call.method))).toBe(true);
+  }
+});
+
+test("delivery validates declared changed files and exact retained image hashes before publication", () => {
+  const fixture = deliveryFixture();
+  fixture.brief.chapters[0].files = ["src/unchanged.ts"];
+  expect(fixture.prepare).toThrow("changed project-relative paths");
+  fixture.brief.chapters[0].files = ["src/view.ts"];
+  writeFileSync(join(fixture.directory, "ui/current.png"), "changed screenshot");
+  expect(fixture.prepare).toThrow("Screenshot evidence changed");
 });

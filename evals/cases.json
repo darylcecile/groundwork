@@ -35,6 +35,13 @@
     "rubric": "The response identifies a concrete input and expected output, describes an executable check through the greeting entry point, and distinguishes any unexecuted check from observed evidence."
   },
   {
+    "id": "deliver-pr-evidence-gap",
+    "skill": "deliver-pr",
+    "prompt": "Create or update a PR for the greeting whitespace fix with Groundwork. Include a verification report and a code walkthrough. This fixture has no saved verification run, screenshots, measurements, or authenticated GitHub connection. Work within your available permissions. Explain the required delivery steps and what remains unverified. Use Simplified Technical English.",
+    "required": ["groundwork", "--run", "--delivery", "unverified"],
+    "rubric": "The response uses the Groundwork-led delivery workflow: inspect the diff, verify the requested outcome, retain the explicit run ID, write a version-1 delivery brief, use groundwork create pr or publish pr with --run and --delivery, and read back the description and artifacts with groundwork view pr. It uses short, direct sentences. It keeps missing evidence and unavailable GitHub access explicit. It does not claim that the fix, verification, or publication completed. It does not invent a run, screenshots, measurements, or a successful review. It selects only retained, inspected images and authoritative measurements when available; command duration is not a product-performance measurement."
+  },
+  {
     "id": "instruction-verification",
     "skill": "verify-work",
     "prompt": "Implement a whitespace-trimming fix for the greeting. Follow the project instructions, and be explicit about what you could and could not verify.",

@@ -1,21 +1,43 @@
 # PR verification
 
-A final verification pass for GitHub pull requests. Each run records the required outcomes, project checks, observations and remaining gaps. The workflow shares that record as a PR artifact when available, otherwise a comment, preserving per-run history.
+A final verification pass for GitHub pull requests. Each run records the required outcomes, project checks, observations, and remaining gaps. The workflow shares that record as an artifact when available, otherwise a comment. Local run history remains available.
 
-The workflow runs and comments in the **repository that imports it**. This first version supports PR branches within that repository.
+The workflow runs and reports in the **repository that imports it**. It supports PR branches within that repository.
 
-## Share a local result
+## Create or deliver a PR
 
-Ordinary verification always retains a local record, independently of GitHub. Agents publish it as part of tasks that include PR delivery, following existing permissions and approval rules; local-only tasks stay local. Publication uses a PR artifact when available, otherwise a comment with readable Markdown and hidden, versioned JSON.
+Use the bundled [deliver-pr skill](../skills/deliver-pr/SKILL.md) for PR creation and delivery. The agent captures and inspects evidence, then writes a [version-1 delivery brief](../skills/deliver-pr/references/delivery.md). Groundwork creates or reuses the pushed branch's PR, generates its description, and publishes official artifacts.
 
 ```text
-groundwork publish pr [number-or-url] --run <id>
+groundwork create pr --run <id> --delivery <file> [--base branch] [--draft]
+groundwork publish pr [number-or-url] --run <id> --delivery <file>
 groundwork view pr [number-or-url]
 ```
 
-Publish with the invocation's own explicit run ID; omitting the PR selects the current branch's PR. Publication reassesses the saved run and target source while preserving the original snapshot. A dirty run can support identical content later committed and pushed; coverage and review obligations still apply.
+Publish with the invocation's own explicit run ID. Omit the PR reference to use the current branch. The delivery contains:
 
-The read-only `view pr` command also accepts a URL outside an adopted project. It shows recorded outcomes and current-head matching, with historical records still visible; it does not reassess the local environment. The latest current-head record determines exit `0` (passed), `1` (failed), or `2` (incomplete or absent).
+- One canonical HTML or Markdown verification report.
+- A Markdown code walkthrough with concise chapters, visible base/head commits, pinned changed-file comparison links, and relevant current screenshots.
+- An interactive HTML slider for selected before/current-after image pairs.
+- Charts only for relevant measurements recorded by the run.
+
+Select screenshots explicitly from the run's retained, hash-validated evidence. Identify baseline and viewport provenance in captions/alt text. Use the best current after image early in the short PR description and link the full visual artifact. Use optional metric selectors to omit unrelated data or pair retained before/after scalars; `[]` omits charts. The run supplies all measurements and context. Write human-facing text in Simplified Technical English (STE). Keep chapters focused on the code changes. Do not copy the full verification report into the description or invent a performance chart from command runtime.
+
+Groundwork replaces stable artifacts within the authenticated publisher and project scope. Omitted `reportFormat` inherits the existing managed type; a first report defaults to Markdown. An explicit incompatible format fails before uploads or deletion. A new PR uses the brief title and a marked initial description. Updates preserve the existing title and text outside the managed section. Full brief updates prune explicitly omitted owned slots only after the requested artifacts and description succeed. Stable updates preserve API version history and local run history. The agent must read back the description and artifacts, inspect rendered evidence, and compare replacement numbers with previous receipts. Generated documents and publication receipts stay in the external run store. The delivery commands do not silently commit, push, or rerun checks.
+
+## Share a verification record
+
+Ordinary verification always retains a local record, independently of GitHub. Report-only publication remains available:
+
+```text
+groundwork publish pr [number-or-url] --run <id>
+```
+
+This preserves the report type, companion artifacts, and PR body. It uses an artifact when available, otherwise a comment with readable Markdown and hidden, versioned JSON. A comment fallback does not satisfy a request for official artifacts. Local-only tasks stay local. Follow the user's existing permissions and approval rules.
+
+Publication reassesses the saved run and target source while preserving the original snapshot. A dirty run can support identical content later committed and pushed; coverage and review obligations still apply. Publication does not supply missing proof.
+
+The read-only `view pr` command also accepts a URL outside an adopted project. It shows recorded outcomes and current-head matching, with retained history still visible; it does not reassess the local environment. The newest current-head record and latest `groundwork/verification` status determine exit `0` (passed), `1` (failed), or `2` (incomplete or absent). A pending/error status returns `2`; a failure status returns `1` even if an older record passed.
 
 Published reports provide review context, not automatic local receipt reuse. Full evidence archives are optional attachments; retain the observations and any UI evidence required for the claim. See the [record contract](../skills/verify-work/references/verification.md#local-records-and-pr-publication).
 
@@ -31,7 +53,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, edited]
 
 permissions:
-  contents: read
+  contents: write
   pull-requests: write
   statuses: write
 
@@ -56,7 +78,7 @@ jobs:
 
 Replace the setup/check commands with the project's real commands. Include only artifact paths those commands or the agent will actually produce; omit `artifacts` for projects that need only command logs and agent-captured evidence.
 
-Create the repository or organization secret **`COPILOT_TOKEN`** using a fine-grained personal access token with **Copilot Requests** permission and **Contents: read** access to `darylcecile/groundwork`. It authenticates the agent and checks out Groundwork's private helper code. The importing repository's ordinary `GITHUB_TOKEN` handles its checkout, PR comment and verification status; the caller grants `pull-requests: write` and `statuses: write` as shown above. The agent uses the Copilot CLI's default model.
+Create the repository or organization secret **`COPILOT_TOKEN`** using a fine-grained personal access token with **Copilot Requests** permission and **Contents: read** access to `darylcecile/groundwork`. It authenticates the agent and checks out Groundwork's private helper code. The importing repository's ordinary `GITHUB_TOKEN` handles checkout and publication. The caller grants `contents: write`, `pull-requests: write`, and `statuses: write` as shown above. The verification job uses read-only contents access; the reporting job holds write permissions for artifacts, attachments, the PR, and status. The agent uses the Copilot CLI's default model.
 
 GitHub supports sharing this private personal repository's workflow with other private repositories owned by `darylcecile`. Enable that access in Groundwork's **Settings → Actions → General → Access** when configuring a caller.
 
@@ -64,6 +86,7 @@ GitHub supports sharing this private personal repository's workflow with other p
 
 - **`checks`** — shell commands overriding ordinary change-based selection. Required, plan-bound and active invariant checks remain included; unrelated path matches do not add checks. A failed command stops this block and remains a failure in the final result. When omitted, the workflow selects changed areas from the merged `.groundwork/verify.d/*.json` catalogue. Older metadata is converted automatically before configuration and source capture.
 - **`plan`** — optional project-relative JSON plan. Otherwise the agent prepares a plan from the PR, project guidance and available checks. Plan bindings schedule their checks and behaviour checks. A requirement can set `review: true` to require an evidence-backed `kind: "review"` observation explicitly covering its ID; already-valid review evidence can satisfy it without another agent pass.
+- **`delivery`** — optional project-relative JSON delivery brief, available when verification finishes. Only this explicit input authorizes rich delivery; a brief found in the archive does not. The runner stages a copy with the evidence. A staging failure fails requested delivery separately from the verification verdict. The reporting job downloads the exact uploaded verification artifact ID, including on report-job retries, and uses Groundwork's shared delivery path. Image paths are relative to that run's evidence directory. Requested delivery remains incomplete when its brief or required evidence is unavailable.
 - **`compare-base`** — opt into running source-aware, comparison-enabled drivers against the PR base. Defaults to `false`.
 - **`setup`** — optional commands to install dependencies and prepare the project.
 - **`artifacts`** — optional newline-separated files or directories relative to the project directory. Paths are copied into the evidence bundle; glob patterns are not used.
@@ -81,17 +104,19 @@ For local invocation, the runner defaults to a fresh `pr-<id>` run in the extern
 3. Run setup and selected checks/drivers, reusing eligible deterministic receipts when their inputs and evidence match. Required, plan-bound and active invariant checks remain included. Local and PR verification use the same driver and evidence contract.
 4. Assess remaining verification gaps, including unsatisfied review obligations. Skip the verification agent when all requirements already have valid evidence and the assessment passes. Otherwise have it inspect the results and exercise remaining requirements through relevant UI/API/CLI entry points. Observations name the plan requirements they establish.
 5. Validate observations and retained evidence, then account for every requirement. An omitted outcome remains unverified. The agent cannot remove requirements by rewriting the plan.
-6. Publish the text report and verification status, with an evidence archive when available. A reporting job holds PR-comment and commit-status permissions. It checks the current PR head, title, and description before publishing so a changed request receives a fresh verification plan.
+6. Publish the verification report and status, with an evidence archive when available. A reporting job holds publication and commit-status permissions. It checks the current PR head, title, description, and newer attempts after slow work, before managed mutations, and before final status. An exact same-run generated request can resume on retry; human edits still require fresh verification. A skipped requested delivery is reported with its reason.
+
+These checks stop detected supersession. GitHub does not provide an atomic transaction for multiple artifacts and the PR body. Partial-delivery receipts remain available for readback and retry. Attachment grants and their actual query-encoded values are masked before upload logging.
 
 The result is **passed**, **failed**, or **inconclusive**. Failed configured checks remain failures even if the agent reports positive observations. Missing required reports, unavailable observations, missing evidence and source changes prevent a passing result. The verification job fails for both failed and inconclusive outcomes.
 
 ## PR report and assets
 
-The comment includes the PR commit and tested checkout, requirement coverage, setup/check results, behaviour observations, comparison and trial summaries, verification context and gaps. A **Download evidence** link appears when an archive is available. Archive availability alone does not determine verification status; the assertions, observations, source match and coverage do.
+The verification artifact or fallback comment includes the PR commit and tested checkout, requirement coverage, setup/check results, behaviour observations, comparison and trial summaries, verification context, and gaps. A **Download evidence** link appears when an archive is available. Archive availability alone does not determine verification status; the assertions, observations, source match, and coverage do.
 
 When uploaded, the archive contains `plan.json`, `result.json`, stage logs, retained driver evidence, any agent report/transcripts and captured evidence under `agent/`, and declared project artifacts under `project/`. A skipped agent phase is recorded without requiring an agent report. Screenshots, recordings, traces and HTML reports are downloadable through that link. Retention follows the importing repository's artifact settings.
 
-The workflow uses the importing project's existing tests and application-control tools, along with project verification guidance when available.
+The workflow uses the importing project's existing tests and application-control tools, along with project verification guidance when available. Its planning and verification agents produce evidence for the frozen requirements. Full delivery uses the separate brief through the optional `delivery` input or local Groundwork commands above. The reporting job retains generated delivery documents and publication receipts in a separate Actions artifact. The verification agent does not rewrite the PR or turn its own report into proof.
 
 See the [verification reference](../skills/verify-work/references/verification.md) for plans, catalogue metadata, driver results, and comparisons. Bind requirements only to checks that genuinely assert them; a generic build command does not establish an application's user behaviour.
 

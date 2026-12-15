@@ -222,7 +222,7 @@ test.each(["plan", "source"])("changing the %s during execution cannot publish a
   const recovered = await project.run({ plan });
   expect(project.count()).toBe(3);
   expect(recovered.check.receipt.disposition).toBe("executed");
-});
+}, 10000); // Three real check executions and their Git snapshots can exceed 5s under suite load.
 
 test("a same-content commit during a trial still changes the execution snapshot", async () => {
   const project = fixture({ command: "git -c user.name=Receipt -c user.email=receipt@example.test commit --allow-empty -qm 'During trial'", result: undefined });

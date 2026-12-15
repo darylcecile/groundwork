@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import {
   chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
   renameSync, rmSync, symlinkSync, writeFileSync,
@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { catalogueIssues, configFiles, loadConfig } from "../lib/config.mjs";
 import { evidenceStore } from "../lib/store.mjs";
 import { parseRecord, renderRecord } from "../lib/report.mjs";
+import { githubAPI } from "../lib/github.mjs";
 
 const cli = fileURLToPath(new URL("../skills/verify-work/verify.mjs", import.meta.url));
 const realBun = realpathSync(process.execPath);
@@ -78,18 +79,21 @@ function saved(root) {
   return { directory, data: JSON.parse(readFileSync(join(directory, "result.json"), "utf8")) };
 }
 
-function fakeGitHub({ head = "a".repeat(40), comments = [], statuses = [], denied = false } = {}) {
+function fakeGitHub({ head = "a".repeat(40), comments = [], statuses = [], denied = false, artifactsAvailable = false,
+  baseSha = head, branch = "feature", files = ["app.txt"], host = "github.example" } = {}) {
   const root = temporaryDirectory();
   const statePath = join(root, "github.json");
-  const url = "https://github.example/example/project/pull/7";
-  writeFileSync(statePath, JSON.stringify({ head, comments, statuses, denied, calls: [], url }));
+  const url = `https://${host}/example/project/pull/7`;
+  writeFileSync(statePath, JSON.stringify({ head, comments, statuses, denied, calls: [], url, artifacts: [], artifactsAvailable, baseSha, branch, files, created: 0 }));
   write(root, "gh", `#!${realBun}
 import { readFileSync, writeFileSync } from "node:fs";
 const file = process.env.TEST_GITHUB_STATE;
 const state = JSON.parse(readFileSync(file, "utf8"));
 const args = process.argv.slice(2);
-const body = args.includes("--input") ? JSON.parse(readFileSync(0, "utf8")) : undefined;
-state.calls.push({ args, body });
+const binary = args.includes("Content-Type: application/octet-stream");
+const input = args.includes("--input") ? readFileSync(0) : undefined;
+const body = input ? (binary ? { bytes: input.toString("base64") } : JSON.parse(input.toString("utf8"))) : undefined;
+state.calls.push({ args, body, debug: process.env.GH_DEBUG });
 const save = () => writeFileSync(file, JSON.stringify(state));
 function send(data, status = 200) {
   save();
@@ -100,18 +104,47 @@ function send(data, status = 200) {
 }
 if (state.denied) send({ message: "GitHub is unavailable" }, 401);
 if (args[0] === "pr" && args[1] === "view") send({ number: 7, headRefOid: state.head, url: state.url });
-if (args[0] !== "api" || args[args.indexOf("--hostname") + 1] !== "github.example") send({ message: "Explicit host is required" }, 400);
+if (args[0] === "repo" && args[1] === "view") {
+  const fields = args[args.indexOf("--json") + 1].split(",");
+  const repository = { nameWithOwner: "example/project", url: ${JSON.stringify(`https://${host}/example/project`)}, defaultBranchRef: { name: "main" } };
+  const unsupported = fields.find(field => !Object.hasOwn(repository, field));
+  if (unsupported) send({ message: 'Unknown JSON field: "' + unsupported + '"' }, 400);
+  send(Object.fromEntries(fields.map(field => [field, repository[field]])));
+}
+if (args[0] !== "api" || args[args.indexOf("--hostname") + 1] !== ${JSON.stringify(host)}) send({ message: "Explicit host is required" }, 400);
 const method = args[args.indexOf("--method") + 1];
 const path = args.find(arg => arg.startsWith("/repos/"));
-if (method === "GET" && path === "/repos/example/project/pulls/7") send({ number: 7, html_url: state.url, head: { sha: state.head } });
+if (method === "POST" && args.includes("/repositories/23/pulls/7/artifacts/attachment-uploads")) send({ upload_token: "one file+grant!~" });
+if (method === "POST" && args.some(arg => arg.startsWith("https://uploads.github.com/user-attachments/assets?"))) {
+  if (!binary || !args.includes("Content-Length: " + input.length)) send({ message: "Raw bytes and their length are required" }, 400);
+  send({ url: "https://github.com/user-attachments/assets/current-image" }, 201);
+}
+const pull = () => ({ number: 7, html_url: state.url, head: { sha: state.head }, title: state.title || "Existing PR", body: state.body || "", base: { sha: state.baseSha, repo: { id: 23 } } });
+if (method === "GET" && path === "/repos/example/project/branches/" + encodeURIComponent(state.branch)) send({ commit: { sha: state.head } });
+if (method === "GET" && path === "/repos/example/project/branches/main") send({ commit: { sha: state.baseSha } });
+if (method === "GET" && path?.startsWith("/repos/example/project/pulls?")) send([state.created ? [pull()] : []]);
+if (method === "POST" && path === "/repos/example/project/pulls") { state.created++; state.title = body.title; state.body = body.body; state.draft = body.draft; send(pull(), 201); }
+if (method === "GET" && path === "/repos/example/project/pulls/7") send(pull());
+if (method === "PATCH" && path === "/repos/example/project/pulls/7") { Object.assign(state, body); send(pull()); }
+if (method === "GET" && path === "/repos/example/project/pulls/7/files?per_page=100") send([state.files.map(filename => ({ filename }))]);
 if (method === "GET" && path === "/repos/example/project/commits/" + state.head + "/statuses?per_page=100") send([state.statuses]);
-if (path?.includes("/artifacts")) send({ message: "Not Found" }, 404);
+const author = { id: 41, login: "publisher", type: "User" };
+if (path?.includes("/artifacts")) {
+  if (!state.artifactsAvailable) send({ message: "Not Found" }, 404);
+  if (method === "GET") send([state.artifacts]);
+  if (method === "PUT") {
+    const name = path.split("/").at(-1);
+    let artifact = state.artifacts.find(item => item.name === name);
+    if (!artifact) { artifact = { id: 100 + state.artifacts.length, number: state.artifacts.length + 1, name, creator: author }; state.artifacts.push(artifact); }
+    Object.assign(artifact, body);
+    send(artifact);
+  }
+}
 if (method === "GET" && path === "/repos/example/project/issues/7/comments?per_page=100") {
   if (!args.includes("--paginate") || !args.includes("--slurp")) send({ message: "Pagination required" }, 400);
   send([state.comments.slice(0, 1), state.comments.slice(1)]);
 }
-const author = { id: 41, login: "publisher", type: "User" };
-if (method === "POST" && path?.startsWith("/repos/example/project/statuses/")) send({ creator: author }, 201);
+if (method === "POST" && path?.startsWith("/repos/example/project/statuses/")) { state.statuses.unshift(body); send({ creator: author }, 201); }
 if (method === "POST" && path === "/repos/example/project/issues/7/comments") {
   const comment = { id: state.comments.length + 1, body: body.body, user: author, html_url: state.url + "#issuecomment-" + (state.comments.length + 1) };
   state.comments.push(comment);
@@ -123,10 +156,15 @@ if (method === "PATCH" && path?.startsWith("/repos/example/project/issues/commen
   comment.body = body.body;
   send(comment);
 }
+if (method === "DELETE" && path?.startsWith("/repos/example/project/issues/comments/")) {
+  state.comments = state.comments.filter(item => item.id !== Number(path.split("/").at(-1)));
+  send(null, 204);
+}
 send({ message: "Unexpected request: " + args.join(" ") }, 400);
 `);
   chmodSync(join(root, "gh"), 0o755);
   return { url, env: { PATH: `${root}:${dirname(realBun)}:${process.env.PATH}`, TEST_GITHUB_STATE: statePath },
+    configure: values => writeFileSync(statePath, JSON.stringify({ ...JSON.parse(readFileSync(statePath, "utf8")), ...values })),
     state: () => JSON.parse(readFileSync(statePath, "utf8")) };
 }
 
@@ -941,12 +979,87 @@ test("publishing uses the explicit run and accepts the same verified dirty conte
   expect(github.state().comments[0].body).toContain(`/blob/${head}/.groundwork/decisions/local.md`);
   expect(github.state().calls.filter(call => call.body?.state).map(call => call.body.state)).toEqual(["pending", "success"]);
   expect(readFileSync(executions, "utf8")).toBe("executed\n");
-  expect(snapshot(evidenceStore(root).directory)).toEqual(store);
+  const originalPaths = new Set(store.map(([path]) => path));
+  expect(snapshot(evidenceStore(root).directory).filter(([path]) => originalPaths.has(path))).toEqual(store);
   expect(saved(root).data.id).toBe(newer.data.id);
   const failed = invoke(root, ["publish", "pr", "--run", newer.data.id], github.env);
   expect(failed.code).toBe(1);
-  expect(parseRecord(github.state().comments[1].body).publication.status).toBe("failed");
+  expect(parseRecord(github.state().comments[0].body).publication.status).toBe("failed");
   expect(github.state().calls.filter(call => call.body?.state).at(-1).body.state).toBe("failure");
+});
+
+test("create pr uses a saved run and brief, returns its PR after partial failure, and reuses it on retry", () => {
+  const executions = join(temporaryDirectory(), "executions.txt");
+  const root = project({ check: { command: `printf 'checked\\n' >> '${executions}'`, expect: "Verify the change once" } });
+  write(root, "app.txt", "before\n");
+  git(root, "add", ".");
+  git(root, "-c", "user.name=Verification Test", "-c", "user.email=verify@example.test", "commit", "-qm", "Base");
+  const baseSha = git(root, "rev-parse", "HEAD");
+  git(root, "checkout", "-qb", "feature");
+  write(root, "app.txt", "after\n");
+  expect(invoke(root, ["verify"]).code).toBe(0);
+  const run = saved(root);
+  const frozen = readFileSync(join(run.directory, "result.json"), "utf8");
+  git(root, "add", ".");
+  git(root, "-c", "user.name=Verification Test", "-c", "user.email=verify@example.test", "commit", "-qm", "Verified change");
+  const head = git(root, "rev-parse", "HEAD");
+  const brief = { version: 1, title: "Deliver the verified change", summary: "Use the saved verification result.", why: "Review the completed change.",
+    changes: ["Update the application."], limitations: [], visuals: [],
+    chapters: [{ title: "Application change", summary: "Read the updated application file.", files: ["app.txt"], visuals: [] }] };
+  const deliveryPath = ".groundwork/tmp/delivery.json";
+  write(root, deliveryPath, JSON.stringify(brief));
+  const github = fakeGitHub({ head, baseSha });
+  const args = ["create", "pr", "--run", run.data.id, "--delivery", deliveryPath, "--base", "main", "--draft"];
+  const partial = invoke(root, args, github.env);
+  expect(partial.code).toBe(2);
+  expect(partial.output).toContain(`PR: ${github.url}`);
+  expect(partial.output).toContain("Retry: groundwork publish pr");
+  expect(github.state().created).toBe(1);
+  const createdBody = github.state().calls.find(call => call.args.includes("/repos/example/project/pulls") && call.body?.head).body.body;
+  expect(createdBody.startsWith("<!--")).toBe(true);
+  github.configure({ artifactsAvailable: true });
+  const retried = invoke(root, args, github.env);
+  expect(retried.code).toBe(0);
+  const state = github.state();
+  expect(state.created).toBe(1);
+  expect(state.draft).toBe(true);
+  expect(state.title).toBe(brief.title);
+  expect(state.body).toContain("## Why");
+  expect(state.body.match(/## Why/g)).toHaveLength(1);
+  expect(state.artifacts.map(item => item.name)).toEqual(["groundwork-report", "groundwork-walkthrough"]);
+  expect(state.artifacts.every(item => item.commit_oid === head && item.type === "generic")).toBe(true);
+  expect(retried.output).toContain(`${github.url}/artifacts/1`);
+  expect(readFileSync(executions, "utf8")).toBe("checked\n");
+  expect(readFileSync(join(run.directory, "result.json"), "utf8")).toBe(frozen);
+  expect(git(root, "status", "--porcelain")).toBe("");
+});
+
+test.each([false, true])("CLI screenshots preserve binary stdin, length and safe child logging (Actions: %s)", async actions => {
+  const github = fakeGitHub({ host: "github.com" });
+  const api = githubAPI({ host: "github.com" }, { env: { ...process.env, ...github.env, GH_DEBUG: "api", GITHUB_ACTIONS: String(actions) } });
+  const bytes = Buffer.from([0x89, 0x50, 0x00, 0xff, 0x80]);
+  const masks = [];
+  const stdout = spyOn(process.stdout, "write").mockImplementation(value => { masks.push(value); return true; });
+  const request = api.request;
+  api.request = async (method, path, body) => {
+    if (Buffer.isBuffer(body)) {
+      const expected = actions ? ["::add-mask::one file+grant!~\n", "::add-mask::one+file%252Bgrant%2521%257E\n"] : [];
+      expect(masks).toEqual(expected);
+    }
+    return request(method, path, body);
+  };
+  try {
+    const url = await api.uploadAsset({ target: { host: "github.com", number: 7 }, repositoryId: 23,
+      name: "current.png", contentType: "image/png", bytes });
+    expect(url).toBe("https://github.com/user-attachments/assets/current-image");
+  } finally { stdout.mockRestore(); }
+  const upload = github.state().calls.at(-1);
+  const expectedRequests = actions ? 2 : 1;
+  expect(github.state().calls).toHaveLength(expectedRequests);
+  expect(upload.body.bytes).toBe(bytes.toString("base64"));
+  expect(upload.args).toContain("Content-Length: 5");
+  expect(upload.args.slice(-2)).toEqual(["--input", "-"]);
+  expect(upload.debug).toBe("0");
 });
 
 test.each(["source", "environment", "ignored input", "evidence"])("publication reassesses changed %s without rewriting or rerunning the saved success", changed => {

@@ -5,7 +5,7 @@ import { fileURL, runStatus, runTitle } from "./data";
 import { Checks, checkId, Stages } from "./checks";
 import { EvidenceList, FileInspector, type OpenFile } from "./evidence";
 import { Outcomes } from "./outcomes";
-import { Context, Counts, Empty, formatDate, Icon, Problems, StatusIcon, statusLabel, tone } from "./primitives";
+import { Context, Empty, formatDate, Icon, Meter, Problems, StatusIcon, statusLabel, tone } from "./primitives";
 
 type Tab = "checks" | "outcomes" | "evidence";
 const tabs: { id: Tab; label: string }[] = [{ id: "checks", label: "Checks" }, { id: "outcomes", label: "Outcomes" }, { id: "evidence", label: "Evidence" }];
@@ -19,16 +19,38 @@ function verdictDescription(summary: RunSummary, report: Report) {
   return "The saved assessment is incomplete or inconclusive. Review its notes, checks, and outcome coverage.";
 }
 
+function checkSegments(checks: RunSummary["checks"]) {
+  const other = Math.max(0, checks.total - checks.passed - checks.failed - checks.inconclusive);
+  return [
+    { label: "passed", count: checks.passed, tone: "success" },
+    { label: "failed", count: checks.failed, tone: "failure" },
+    { label: "inconclusive", count: checks.inconclusive, tone: "warning" },
+    ...(other ? [{ label: "other", count: other, tone: "neutral" }] : []),
+  ];
+}
+
+function coverageSegments(coverage: Report["coverage"]) {
+  const count = (status: string) => coverage.filter(item => item.status === status).length;
+  return [
+    { label: "verified", count: count("verified"), tone: "success" },
+    { label: "failed", count: count("failed"), tone: "failure" },
+    { label: "unverified", count: coverage.length - count("verified") - count("failed"), tone: "warning" },
+  ];
+}
+
 function Verdict({ summary, report }: { summary: RunSummary; report: Report }) {
   const status = runStatus(summary);
-  const verified = report.coverage.filter(item => item.status === "verified").length;
   return <section className="panel verdict-panel" aria-label="Saved verdict">
     <div className="verdict-main"><StatusIcon status={status} large /><div><h2 className={`verdict-title tone-${tone(status)}`}>{status === "unfinished" ? "Unfinished run" : `${statusLabel(status)} · saved result`}</h2><p className="verdict-description">{verdictDescription(summary, report)}</p></div></div>
-    <Counts checks={summary.checks} />
-    {report.coverage.length > 0 && <p className="coverage-summary">{verified} of {report.coverage.length} requirements verified{report.coverage.some(item => item.status === "failed") ? ` · ${report.coverage.filter(item => item.status === "failed").length} failed` : ""}{report.coverage.some(item => item.status === "unverified") ? ` · ${report.coverage.filter(item => item.status === "unverified").length} unverified` : ""}</p>}
+    <div className="verdict-meters">
+      <Meter label="Checks" segments={checkSegments(summary.checks)} />
+      {report.coverage.length > 0
+        ? <Meter label="Requirements" segments={coverageSegments(report.coverage)} />
+        : <div className="meter" role="group" aria-label="Requirements"><div className="meter-heading"><span>Requirements</span></div><p className="meter-empty">No requirement plan recorded</p></div>}
+    </div>
     <div className="source-context"><span><Icon name="branch" />{report.source?.revision ? <code title={report.source.revision}>{report.source.revision.slice(0, 10)}</code> : "Source revision not recorded"}</span>
       {report.source && <span>{report.source.dirty ? "Local changes included" : "Clean working tree at capture"}</span>}
-      <span className="saved-context">Source and evidence not rechecked</span>
+      <span className="saved-context">Saved snapshot · source and evidence not rechecked</span>
     </div>
   </section>;
 }
@@ -80,7 +102,7 @@ export function RunView({ detail, revision }: { detail: RunDetail; revision: num
     <header className="run-heading"><div className="run-heading-text"><h1>{runTitle(summary)}</h1><div className="run-meta">
       <span>{summary.kind === "pr" ? "PR verification" : "Local verification"}</span><time dateTime={summary.startedAt || undefined}>{formatDate(summary.startedAt)}</time>
       {summary.storage === "verify" && <span>Legacy storage</span>}
-      <code title={summary.id}>{summary.id}</code>
+      <code className="run-id" title={summary.id}>{summary.id}</code>
     </div></div><div className="run-actions"><a className="button" href={fileURL(summary, "result.json", undefined, true)} download aria-label="Download saved report"><Icon name="download" /><span>Report</span></a></div></header>
     {!report ? <><Problems title="Report unavailable" problems={detail.problems.length ? detail.problems : [summary.error || "This report could not be read."]} /><div className="panel"><Empty title="No readable report">The saved result is missing or incomplete. Available files can still be inspected below.</Empty></div><div className="mt-6"><EvidenceList files={files} onOpen={openFile} /></div></>
       : <>

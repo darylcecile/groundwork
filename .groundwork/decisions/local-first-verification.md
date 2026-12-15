@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-16
+- **Partial successor:** [Groundwork-led PR artifact delivery](pr-artifact-delivery.md), accepted 2026-12-15, supersedes the remote per-run artifact naming and minimal delivery policy below. The local-first record, evidence, assessment, and receipt boundaries remain accepted. The original decision text is preserved.
 
 ## Decision
 

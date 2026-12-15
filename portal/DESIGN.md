@@ -13,6 +13,9 @@ The supplied references set the direction: light surfaces, compact status rows, 
 ## Interaction
 
 - A persistent top bar selects the current project and separates Reports, Behaviours and Map. Project names include path context so repositories with the same basename are distinguishable. The report history becomes a disclosure on narrow screens.
+- Registry and history notes collapse to a one-line count disclosure; every message stays available when expanded. Notes about the open report remain expanded.
+- History rows show the title, then status · date · check count on one line. The selected run uses a neutral raised treatment so selection never reads as success.
+- The verdict summarises checks and requirement coverage as segmented bars with labelled counts from the saved report. A run without a plan says so instead of showing a coverage bar.
 - Report checks expand progressively. Outcomes distinguish requirement coverage from individual observations.
 - Evidence opens in a modal with a persistent filename, Download and Close controls. Closing returns focus and preserves the report's scroll position.
 - JSON uses structured fields; Markdown uses document typography; HTML is a rendered saved-page preview. Missing captured page assets are made explicit. Logs retain readable text formatting.

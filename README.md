@@ -2,7 +2,7 @@
 
 A small personal workflow for GitHub Copilot CLI/app and OpenCode 2. Give the agent a task in normal chat. It builds an understanding of the project, records the intended outcome, makes and reviews the change, and brings back evidence for each requirement.
 
-Groundwork's skills guide exploration, explanation, implementation, judgement and verification. The `groundwork` CLI runs project-owned checks, tracks requirement coverage and retains source-aware results. Together they make the work traceable, from the original request to observations you can inspect.
+Groundwork's skills guide exploration, explanation, implementation, judgement, verification, and PR delivery. The `groundwork` CLI runs project-owned checks, tracks requirement coverage, retains source-aware results, and publishes review artifacts. Together they make the work traceable, from the original request to observations you can inspect.
 
 ## Install
 
@@ -118,7 +118,8 @@ groundwork verify --changed main --plan .groundwork/plans/task.json
 groundwork verify theme-persists --fresh      # Execute even if a reusable receipt exists
 groundwork view report                       # Inspect this workspace's latest result
 groundwork view report <id>                  # Inspect a specific run
-groundwork publish pr [number-or-url] --run <id> # Share this invocation's run
+groundwork create pr --run <id> --delivery .groundwork/tmp/pr-delivery.json
+groundwork publish pr [number-or-url] --run <id> --delivery .groundwork/tmp/pr-delivery.json
 groundwork view pr [number-or-url]            # Read verification published on a PR
 ```
 
@@ -142,11 +143,26 @@ Opt in only when those inputs fully determine the result. Declare relevant ignor
 
 Reports show whether each check executed or reused a receipt. Reuse preserves the original observation; it does not create a new live or visual observation. Review the evidence before claiming it establishes the current requirement.
 
-### Local records and PR sharing
+### Local records and PR delivery
 
 Verification always keeps a local record, whether or not a PR or GitHub access exists. Each local save retains authoritative `result.json` and derives `report.md` with readable Markdown and hidden, versioned JSON. It describes what was checked and why, the source revision and local changes, outcomes, fresh or reused results, context and timing, remaining gaps, and relevant decision links. Generated records belong with the run in the external evidence store.
 
-For tasks that include PR delivery, the agent shares the record as part of delivery under existing permissions and approval rules; local-only tasks stay local. Use `groundwork publish pr [number-or-url] --run <id>` with the invocation's own required run ID; omitting the PR selects the current branch's PR. Publication uses a PR artifact when available, otherwise a comment, and reassesses the run and target source while retaining the original snapshot. A dirty run can support a PR once identical source content is committed and pushed; coverage and review obligations still apply.
+Use the bundled [`deliver-pr` skill](skills/deliver-pr/SKILL.md) when creating or delivering a PR:
+
+> Create a PR for this change with Groundwork. Include the current UI comparison and a short code walkthrough.
+
+The agent captures and inspects evidence, then writes a [delivery brief](skills/deliver-pr/references/delivery.md). Groundwork creates or reuses the pushed branch's PR, writes its description, and publishes official PR artifacts:
+
+- **One verification report:** HTML or Markdown, with outcomes, source, coverage, and gaps.
+- **Code walkthrough:** Markdown chapters that explain the changes, link files through pinned base/head comparisons, and show relevant current screenshots.
+- **UI comparison:** an interactive HTML before/after slider for explicitly selected, inspected image pairs.
+- **Metrics:** charts from selected recorded measurements or comparisons. The brief can pair retained before/after scalars or omit unrelated metrics. It supplies no measurements or budgets.
+
+The short PR description explains what changed and why. It includes the most useful current after image and links to the detailed artifacts. Groundwork owns a marked body section; updates preserve the existing title and text outside it. Stable artifacts belong to the authenticated publisher and project. Omitted report format inherits the existing type, or defaults to Markdown on first creation. An explicit incompatible format is rejected before uploads or deletion. The agent reads back the published content and checks replacement numbers before calling delivery complete.
+
+`groundwork create pr --run <id> --delivery <file>` accepts optional `--base branch` and `--draft`. Use `groundwork publish pr [number-or-url] --run <id> --delivery <file>` to update an existing PR. Omit the PR reference to use the current branch. These commands do not silently commit, push, or run checks. Generated documents and publication receipts stay with the selected run in the external evidence store.
+
+Report-only sharing remains available with `groundwork publish pr [number-or-url] --run <id>`. It preserves the report type, companion artifacts, and PR body. Full brief updates prune explicitly omitted owned slots only after the requested artifacts and description succeed. Stable updates retain API version history and local run history. Report-only sharing uses an artifact when available, otherwise a readable comment. A fallback comment does not complete a request for official artifacts. Use the invocation's own explicit run ID and follow existing permissions; local-only tasks stay local. Publication reassesses the run and target source while retaining the original snapshot. A dirty run can support a PR once identical source content is committed and pushed; coverage and review obligations still apply.
 
 `groundwork view pr [number-or-url]` shows recorded outcomes and whether they match the current PR head, with historical records still visible. It does not reassess the local environment; a URL also works outside an adopted project. Published reports provide review context, not automatically reusable receipts.
 
@@ -216,5 +232,6 @@ Legacy runs and latest pointers move to the external evidence store before their
 ## Further reading
 
 - [Workflow and confidence framework](WORKFLOW.md): the working loop, evidence standards and handoff.
-- [PR verification workflow](pr-verification/README.md): a final CI pass with project checks, agent verification for remaining gaps and a PR comment linking results and evidence.
+- [PR delivery skill](skills/deliver-pr/SKILL.md): create or update a PR with a useful description and inspected artifacts.
+- [PR verification workflow](pr-verification/README.md): a final CI pass with project checks, agent verification for remaining gaps, and published results.
 - [CONTRIBUTING.md](CONTRIBUTING.md): working on the toolkit.
