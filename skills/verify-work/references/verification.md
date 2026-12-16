@@ -1,6 +1,6 @@
 # Verification reference
 
-Groundwork connects a task's requirements to project-owned assertions and inspectable evidence. Work through normal chat: identify the intended outcomes, consult relevant project decisions, reuse checks and [playbooks](../playbooks.md), finish a coherent change, then verify the result. Save a plan when tracking multiple requirements helps; straightforward tasks can keep their outcomes in the conversation.
+Groundwork connects a task's requirements to project-owned assertions and inspectable evidence. Before implementation, record the outcome, observable acceptance check, and applicable decisions in the task file. Reuse checks and [playbooks](../playbooks.md), finish a coherent change, then verify the result. Save a separate verification plan when tracking multiple requirements helps. A small fix can omit that plan, not the task file.
 
 ## Task plans
 

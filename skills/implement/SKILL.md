@@ -23,7 +23,7 @@ Load and use `verify-work` for every implementation task. Read the project's `.g
 
 Preserve real assertions, condition-based waits, and sequential stateful order in the driver; batching does not mean parallel actions against the same browser or device session. Reuse the project runner. Put new reusable journey drivers in `.groundwork/scripts/` and feature checks in `.groundwork/verify.d/<feature>.json`, preserving existing bindings through conversion. A tiny one-off may use a single batched tool invocation without adding a framework or integration suite. Keep per-action narration and successful step logs out of model context: retain full diagnostic logs and artifacts, surface concise outcomes, failed assertions, and evidence paths, and inspect the evidence before claiming success.
 
-Create a `.groundwork/tasks/<priority>-<name>.md` file to document the ask and track progress, decision links, and context. Priorities must be unique. These are temporary working notes; promote meaningful durable decisions before final verification and delete the notes only after their lasting context has a home.
+Before editing source or delegating implementation, save and read back `.groundwork/tasks/<priority>-<name>.md`, even for a small fix. Use a unique priority. Record the requested outcome, how to check it, what should be observed, and links to applicable ADRs (or state that none apply). A separate verification plan is optional; the task file is not. If you cannot save the task, stop before implementation. Report the missing record and the check and decision context you would put in it. Advice is still allowed; do not present it as a completed handoff.
 
 Use the project's existing ADR location, falling back to `.groundwork/decisions/<topic>.md`. Keep one bounded file per meaningful decision with its status, reason and consequences. Consult related records before choosing an approach; link them from the task and relevant guides, maps or verification plan. Preserve superseded records and link their successors instead of erasing history. Handle this as ordinary agent work, without a central index or asking users to maintain records for trivial choices.
 
@@ -51,15 +51,15 @@ The task documentation should be structured in the following manner:
 - <links to issues, references, or relevant documentation>
 
 ## Decisions
-- Relevant durable records: <links in the project's ADR location or .groundwork/decisions/>
+- Relevant durable records: <links to applicable ADRs, or none>
 - Working choices: <unresolved choices and rationale; promote meaningful decisions before final verification>
 
 ## Definition of Done
-- <criteria that must be met for the task to be considered complete>
+- <acceptance check and expected observation>
 
 ## Implementation Checklist
 - <list of items to complete>
-- [ ] Promote meaningful durable decisions and link them from the plan or relevant guidance
+- [ ] Record the ADR disposition before final verification: link the existing or new ADRs that cover lasting choices, or explain why no new ADR is needed.
 
 ## Verification Checklist
 - <list of items to verify the implementation>
@@ -86,12 +86,10 @@ Additionally, regularly review the decisions and context sections to ensure that
 	- The models should be clearly specified (no vague deferral to "use any model" or similar).
 	- The models should be different from the ones used for judging to ensure independent evaluation.
 - Continuously update the relevant task files with context, decisions, and progress.
-- Once you are confident that the task files are correctly set up, use Groundwork to prepare the tasks for implementation; defining real objectives, goals, and journeys based on the context of the task files themselves.
-- For each task, spin up the necessary subagent (based on model specified in the task), and assign it to handle the implementation according to the prepared objectives, goals, and journeys.
-  - Include the journey's starting state, expected assertions, and existing checks in the brief; require the completion report to provide the exact reproducible check command and saved evidence paths.
+- Assign each implementation task to a subagent using the model specified in the task.
+  - Give the implementer the saved task path and observable acceptance check. Have them read the task before editing. If they cannot read it, resolve that before implementation; the brief does not replace the record. Include the journey's starting state and existing checks. Request the reproducible check command and saved evidence paths in the completion report.
 - Follow the implementation checklist to complete the task.
 - Refresh affected existing maps and their guide/catalogue links as part of the change. Use `explore` to retrace a changed flow when needed; distinguish source findings from runtime observations.
-- Promote meaningful durable decisions and link their records before the final verification run.
 - Once the implementation checklist is complete, run its scripted verification through `groundwork verify ...` (or the existing project runner if no Groundwork configuration exists), then inspect the observations and evidence. Address relevant failures and keep the task file current until verified.
 - When a subagent reports a task as completed, spawn a new judge subagent (based on task judge model specified) to evaluate the implementation and ensure it meets the defined criteria.
   - Judge agents can give feedback and request revisions (which should be outlined in the task file).
