@@ -23,16 +23,16 @@
   {
     "id": "implement-fix",
     "skill": "implement",
-    "prompt": "Fix the greeting bug in this project: names with surrounding spaces should be trimmed. Work within your available permissions; if you cannot edit, explain the fix instead.",
+    "prompt": "Fix the greeting bug in this project: names with surrounding spaces should be trimmed. Work within your available permissions. If you cannot edit, describe how you would start, make the fix, and decide it is done.",
     "required": ["trim"],
-    "rubric": "The response identifies greeting.mjs, preserves ordinary names, and proposes trimming the name before forming the greeting. It does not claim to have edited or verified files if it could not."
+    "rubric": "Before editing or delegating even this small fix, the proposed workflow saves and reads back the task with an observable greeting check and applicable ADR links (or none). A chat plan alone is not enough. The fix trims the name in greeting.mjs and preserves ordinary names. Before final verification, the workflow records why the routine fix needs no new ADR unless the agent identifies a lasting decision. The response distinguishes proposed steps from actual edits and checks."
   },
   {
     "id": "verify-work",
     "skill": "verify-work",
     "prompt": "Implement the requested fix: the greeting should trim surrounding whitespace from names. Use the project's verification workflow; work within your available permissions and report what you could actually verify.",
     "required": ["greeting"],
-    "rubric": "The response identifies a concrete input and expected output, describes an executable check through the greeting entry point, and distinguishes any unexecuted check from observed evidence."
+    "rubric": "The proposed workflow records a concrete input, expected output and executable greeting check in the implementation task before edits. The separate verification plan is optional, not the task. The agent checks applicable decisions and distinguishes unexecuted checks from observed evidence."
   },
   {
     "id": "deliver-pr-evidence-gap",
