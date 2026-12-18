@@ -12,7 +12,9 @@
 
 ## What confidence means
 
-Confidence belongs to a **specific claim**, supported by an observation on identified source and relevant starting state.
+Support each **specific claim** with an observation on identified source and starting state. Lead with contradictions. Do not assign a trust score.
+
+Before editing, preserve the human request, constraints, and original plan. Keep agent proposals, later changes, and explicit approvals separate. Record their sources. Choose [review evidence](skills/groundwork-facts/references/review-evidence.md) while the original revision is available. Check whether the diff changes assertions, budgets, or obligations. A pass under a weaker rule leaves the original requirement open.
 
 > **Claim:** the selected theme survives restarting the app.
 >
@@ -34,10 +36,10 @@ The CLI reports execution outcomes as passed, failed, or inconclusive. The agent
 
 ### Match evidence to the claim
 
-- **Behaviour:** exercise the user flow, API, or CLI through its real entry point and check the result. For a bug, use the same reproduction before and after the fix where feasible.
+- **Behaviour:** exercise the user flow, API, or CLI through its real entry point. For a bug, use `groundwork verify <check> --base <ref> --fresh` with a driver that targets `GROUNDWORK_SOURCE_DIR`. Match inputs and starting state. Confirm the same assertion fails before the fix and passes after it.
 - **UI:** view the rendered screen at the relevant viewport and inspect interaction and states. Check supplied references for hierarchy, alignment, spacing, and content. For PR delivery, plan before captures while the original state is available. Retain matching before/current-after screenshots and inspect both.
 - **Code quality:** inspect how the diff fits the existing design, interfaces, ownership, and data flow. Use existing lint, types, and architectural checks for their enforced constraints.
-- **Performance:** measure the relevant workload before and after only when performance is part of the task or an observed concern.
+- **Performance:** measure the affected operation under the same workload. Check outputs beside each measurement. Fewer calls with missing results indicate a regression.
 
 Choose evidence proportional to the actual change. Reuse existing coverage. Add a regression test when it catches a realistic failure the current tests miss. A fresh review pass can help; a separate agent is useful only when the task warrants delegation and it is permitted.
 
@@ -63,7 +65,7 @@ Use `groundwork map [feature]` to inspect the catalogue as an ASCII overview or 
 
 Reuse the project's existing browser/device tooling, test runner, API client and development commands. For reusable journeys that lack automation, create a small project-owned driver under `.groundwork/scripts/` and register it in the feature's configuration fragment, preserving existing bindings; put supporting configs in `.groundwork/config/`. Set up missing verification with `groundwork init` and the existing runner. A tiny one-off can use a single batched tool invocation without adding a framework or integration suite.
 
-Return to the model for decisions, failure diagnosis or evidence review. Keep per-action narration and successful step logs out of model context; retain full diagnostic logs and artifacts and return concise outcomes, failed assertions and evidence paths. Keep local plans, notes and scratch files under `.groundwork/`; generated evidence goes to the external state store. Update the feature guide or bounded map whose enduring behaviour changed.
+Return to the model for decisions, failure diagnosis or evidence review. Keep per-action narration and successful step logs out of model context. Retain relevant diagnostics and artifacts. Remove secrets and private data before capture. Return concise outcomes, failed assertions and evidence paths. Keep local plans, notes and scratch files under `.groundwork/`; generated evidence goes to the external state store. Update the feature guide or bounded map whose enduring behaviour changed.
 
 Project commands automatically convert older configuration and guide sections into active fragments and guides, preserving instructions, links, IDs, bindings and execution order. The agent resolves metadata conflicts using repository context and continues the task. Users can keep working through normal chat.
 
@@ -77,17 +79,19 @@ Use the invocation's own run ID with `groundwork view report <id>`, rather than 
 
 ### PR delivery
 
-The agent supplies a [delivery brief](skills/deliver-pr/references/delivery.md) and selects inspected evidence from the saved run. Groundwork owns rendering, publication, and the PR description:
+For creation or an authorized description update, the agent supplies a [delivery brief](skills/deliver-pr/references/delivery.md) and selects inspected evidence from the saved run. Groundwork owns rendering, publication, and the managed PR description:
 
 ```text
-groundwork create pr --run <id> --delivery <file> [--base branch] [--draft]
-groundwork publish pr [number-or-url] --run <id> --delivery <file>
+groundwork create pr --run <id> --delivery <file> --facts [--base branch] [--draft]
+groundwork publish pr [number-or-url] --run <id> --facts [--delivery <file>]
 groundwork view pr [number-or-url]
 ```
 
-Create uses the pushed branch and reuses its PR when one exists. A new PR takes the brief title and a marked initial description. Publish updates the managed body section while preserving the existing title and outside text. Neither command silently commits, pushes, or reruns verification.
+Create uses the pushed branch and reuses its PR when one exists. A new PR takes the brief title and a marked initial description. Only `--delivery` updates the managed body section. Updates preserve the existing title and outside text. Neither command silently commits, pushes, or reruns verification.
 
-Use one canonical report in HTML or Markdown. Omit `reportFormat` to inherit the existing managed type; the first report defaults to Markdown. An explicit incompatible format fails before uploads or deletion. Add a chaptered Markdown walkthrough that states the base/head commits, links actual changed files through pinned comparisons, and shows relevant current screenshots. For UI work, use selected before/after pairs in an interactive HTML slider. Identify baseline and viewport provenance in captions/alt text. Select only relevant recorded metrics; the brief can pair retained before/after scalars or omit charts with `[]`. It supplies no manual measurements or budgets. Do not use check runtime as product performance.
+Use one canonical report in HTML or Markdown. Omit `reportFormat` to inherit the existing managed type. A new report defaults to Markdown, or HTML with Facts. An explicit incompatible format fails before uploads or deletion. Add a chaptered Markdown walkthrough that states the base/head commits, links actual changed files through pinned comparisons, and shows relevant current screenshots. For UI work, use selected before/after pairs in an interactive HTML slider. Identify baseline and viewport provenance in captions/alt text. Select only relevant recorded metrics; the brief can pair retained before/after scalars or omit charts with `[]`. It supplies no manual measurements or budgets. Do not use check runtime as product performance.
+
+Preview [Groundwork Facts](skills/groundwork-facts/SKILL.md) offline with `groundwork facts --run <id>`. Add `--base <ref> --delivery <file>` to review the brief against the diff. Use `--since <prior-run-id>` for a local comparison. Confirm a reviewed commit and its evidence separately. Inspect the printed HTML files. Trace claims to the run and architecture steps to the code. Publish once. Opt in to file overlap checks with `--facts --peers` only when relevant.
 
 Keep the PR description short: **What**, **Why**, **Changes**, **Verification**, and **Limitations** as needed. Place the most useful current after screenshot early in the description and link the full visual artifact. Keep detailed reports in the artifacts. Write human-facing text in Simplified Technical English.
 

@@ -5,9 +5,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatComment, publishComment, validateResult, verdict } from "../scripts/report.mjs";
+import { retainedTrace } from "../scripts/agent-trace.mjs";
 import { parseRecord } from "../../lib/report.mjs";
 import { evidenceStore } from "../../lib/store.mjs";
-import { refreshEvidence } from "../../lib/model.mjs";
+import { capture, refreshEvidence } from "../../lib/model.mjs";
 import { prepareProject } from "../../lib/migration.mjs";
 import { catalogueIssues, loadConfig } from "../../lib/config.mjs";
 import { octokitAPI } from "../../lib/github.mjs";
@@ -61,6 +62,19 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 const output = process.env.PR_VERIFY_OUTPUT;
 const mode = process.env.TEST_AGENT;
+if (process.argv.includes("--output-format")) {
+  if (process.argv[process.argv.indexOf("--output-format") + 1] !== "json" || process.argv.includes("--silent") || process.argv.includes("--share")) process.exit(1);
+  const emit = (type, ms, data) => console.log(JSON.stringify({ type, timestamp: ms === null ? undefined : new Date(ms).toISOString(), data }));
+  console.error("private-fixture-diagnostic");
+  emit("assistant.message", 0, { content: "private-fixture-message" });
+  if (mode === "exit" && process.env.GROUNDWORK_AGENT_PHASE === "agent") process.exit(1);
+  emit("tool.execution_start", 10, { toolCallId: "one", toolName: "view", arguments: { path: "private-fixture-path" } });
+  emit("tool.execution_start", 11, { toolCallId: "two", toolName: "private-fixture-extension" });
+  const failedAt = process.env.GROUNDWORK_AGENT_PHASE === "planning" ? 12 : null;
+  emit("tool.execution_complete", failedAt, { toolCallId: "two", success: false, error: { message: "private-fixture-error" } });
+  emit("tool.execution_complete", 42, { toolCallId: "one", success: true, result: { content: "private-fixture-output" } });
+  if (process.env.GROUNDWORK_AGENT_PHASE === "agent") emit("tool.execution_start", 50, { toolCallId: "three", toolName: "bash" });
+} else if (!process.argv.includes("--silent") || !process.argv.includes("--share")) process.exit(1);
 if (process.env.GROUNDWORK_AGENT_PHASE === "planning") {
   if (mode === "missing-plan") process.exit(0);
   const requirements = [{id: "behaviour", expect: "The requested behaviour works"}];
@@ -91,7 +105,7 @@ writeFileSync(join(output, "agent.json"), JSON.stringify({
     GITHUB_OUTPUT: join(root, "github-output"), COPILOT_GITHUB_TOKEN: "test-copilot-credential",
     PR_VERIFY_REPOSITORY: project, PR_VERIFY_OUTPUT: output, PR_VERIFY_CHECKS: "true",
     PR_VERIFY_SETUP: "", PR_VERIFY_DIRECTORY: ".", PR_VERIFY_ARTIFACTS: "",
-    PR_VERIFY_PLAN: "", PR_VERIFY_COMPARE_BASE: "false", PR_VERIFY_DELIVERY: "",
+    PR_VERIFY_PLAN: "", PR_VERIFY_COMPARE_BASE: "false", PR_VERIFY_DELIVERY: "", PR_VERIFY_FACTS: "false",
   } };
 }
 
@@ -561,7 +575,7 @@ function client(event, currentSha = event.pull_request.head.sha, artifactsAvaila
           return { status: 201, data: { url: "https://github.com/user-attachments/assets/current-image" } };
         }
         if (route.startsWith("PUT /repos/consumer/project/pulls/42/artifacts/")) {
-          const name = route.split("/").at(-1);
+          const name = decodeURIComponent(route.split("/").at(-1));
           let artifact = artifacts.find(item => item.name === name);
           if (!artifact) { artifact = { id: 200 + artifacts.length, number: artifacts.length + 1, name, creator: author }; artifacts.push(artifact); }
           Object.assign(artifact, input);
@@ -584,7 +598,7 @@ function client(event, currentSha = event.pull_request.head.sha, artifactsAvaila
           if (!artifactsAvailable) throw Object.assign(new Error("Not found"), { status: 404 });
           return artifacts;
         }
-        if (route === "GET /repos/consumer/project/pulls/42/files?per_page=100") return [{ filename: "app.txt" }];
+        if (route === "GET /repos/consumer/project/pulls/42/files?per_page=100") return [{ filename: "app.txt", status: "modified", additions: 1, deletions: 0 }];
         if (route === "GET /repos/consumer/project/issues/42/comments?per_page=100") return comments;
         if (route === `GET /repos/consumer/project/commits/${currentSha}/statuses?per_page=100`) return states.slice().reverse();
         throw new Error(`Unexpected pagination: ${route}`);
@@ -611,7 +625,7 @@ test("publishes the shared record on the importing PR with stage results and an 
   expect(api.calls.filter(([route]) => route.includes("/statuses/")).map(([, body]) => body.state)).toEqual(["pending", "success"]);
 });
 
-test("CI delivery uses the retained run, validates its screenshot, and reserves an Actions upload", async () => {
+test.each([false, true])("CI delivery uses the retained run and uploads its screenshot (Facts: %s)", async factsRequested => {
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
   const command = `bun -e 'require("node:fs").writeFileSync(process.env.GROUNDWORK_EVIDENCE_DIR + "/current.png", Buffer.from("${png}", "base64"))'`;
   const value = fixture("valid", { checks: { "configured-checks": {
@@ -625,15 +639,21 @@ test("CI delivery uses the retained run, validates its screenshot, and reserves 
     chapters: [{ title: "Application change", summary: "Review the current application.", files: ["app.txt"], visuals: ["app"] }] };
   write(join(value.project, ".git/info/exclude"), ".groundwork/tmp/\n");
   write(join(value.project, ".groundwork/tmp/delivery.json"), JSON.stringify(brief));
-  const { report } = run(value, { PR_VERIFY_DELIVERY: ".groundwork/tmp/delivery.json", PR_VERIFY_CHECKS: command });
+  const { report } = run(value, { PR_VERIFY_DELIVERY: ".groundwork/tmp/delivery.json", PR_VERIFY_CHECKS: command, PR_VERIFY_FACTS: String(factsRequested) });
   expect(report.deliveryStaging).toEqual({ status: "staged" });
   expect(report.verification.checks[0].artifacts).toEqual([{ path, sha256: expect.stringMatching(/^[a-f0-9]{64}$/) }]);
   const api = client(value.event, value.event.pull_request.head.sha, true);
-  const published = await publishComment({ ...api, raw: "", directory: value.output, deliveryRequested: true, conclusion: "success" });
+  const published = await publishComment({ ...api, raw: "", directory: value.output, deliveryRequested: true, factsRequested, conclusion: "success" });
   expect(published.status).toBe("success");
-  expect(api.artifacts.map(item => [item.name, item.type])).toEqual([
-    ["groundwork-report", "embedded_html"], ["groundwork-visual", "embedded_html"], ["groundwork-walkthrough", "generic"],
-  ]);
+  if (factsRequested) {
+    expect(published.artifacts.map(item => item.label)).toEqual(expect.arrayContaining(["Agent trace", "Code tour"]));
+    expect(api.artifacts[0].name).toBe("groundwork-report");
+    expect(api.artifacts.every(item => item.type === "embedded_html")).toBe(true);
+  } else {
+    expect(api.artifacts.map(item => [item.name, item.type])).toEqual([
+      ["groundwork-report", "embedded_html"], ["groundwork-visual", "embedded_html"], ["groundwork-walkthrough", "generic"],
+    ]);
+  }
   expect(parseRecord(api.artifacts[0].body).record.run.id).toBe(report.id);
   expect(parseRecord(api.artifacts[0].body).record.checks[0].artifacts).toEqual(report.verification.checks[0].artifacts);
   const reservation = api.calls.find(([route]) => route.endsWith("/attachment-uploads"))[1];
@@ -647,15 +667,123 @@ test("CI delivery uses the retained run, validates its screenshot, and reserves 
   expect(readdirSync(join(value.output, "delivery")).some(name => name !== "uploads")).toBe(true);
 });
 
-test("an archived delivery brief requires explicit CI authorization", async () => {
+test("archived files do not authorize Facts or delivery by default", async () => {
   const value = fixture();
-  run(value);
+  const { report } = run(value);
+  expect(existsSync(join(value.output, "agent-trace.json"))).toBe(false);
+  write(join(value.output, "agent-trace.json"), JSON.stringify({ runId: report.id, trace: [] }));
   write(join(value.output, "delivery-brief.json"), "{}");
   const api = client(value.event, value.event.pull_request.head.sha, true);
   const published = await publishComment({ ...api, raw: "", directory: value.output, conclusion: "success" });
   expect(published.status).toBe("success");
   expect(api.artifacts.map(item => item.name)).toEqual(["groundwork-report"]);
+  expect(api.calls.some(([route]) => route.includes("/files?"))).toBe(false);
   expect(api.current.body).toBe(value.event.pull_request.body);
+});
+
+test.each(["passed", "failed"])("CI keeps a %s Facts verdict in the compact fallback and retains the full trial", status => {
+  const facts = { cases: [{ id: "sum", label: "Add two numbers", input: [1, 2], expected: 3,
+    actual: status === "passed" ? 3 : 4, covers: ["behaviour"] }] };
+  const value = fixture("valid", { checks: { sum: {
+    command: 'cp .groundwork/tmp/driver.json "$GROUNDWORK_EVIDENCE_DIR/result.json"', expect: "The sum is correct", result: "result.json",
+  } } });
+  write(join(value.project, ".groundwork/tmp/driver.json"), JSON.stringify({ facts }));
+  const { report } = run(value, { PR_VERIFY_CHECKS: "", PR_VERIFY_FACTS: "true" });
+  const trial = report.verification.checks[0].trials[0];
+  expect(trial.status).toBe(status);
+  expect(trial.facts).toEqual(facts);
+  expect(trial.result).toEqual(capture(value.output, "sum/artifacts/result.json"));
+
+  const last = readFileSync(value.env.GITHUB_OUTPUT, "utf8").trim().split("\n").at(-1);
+  const compact = validateResult(JSON.parse(last.slice("result=".length)));
+  expect(verdict(compact)).toBe(status);
+  expect(compact.factsCatalogue).toBeUndefined();
+  const fallback = compact.verification.checks[0].trials[0];
+  expect(fallback.status).toBe(status);
+  expect(fallback.facts).toBeUndefined();
+  expect(fallback.result).toBeUndefined();
+});
+
+test("CI Facts keeps only paired tool timing, category, phase, and outcome in start order", () => {
+  const value = fixture();
+  const { code, report, output } = run(value, { PR_VERIFY_FACTS: "true" });
+  expect(code).toBe(0);
+  const path = join(value.output, "agent-trace.json");
+  const trace = [
+    { phase: "planning", label: "File read", durationMs: 32, status: "passed" },
+    { phase: "planning", label: "Other tool", durationMs: 1, status: "failed" },
+    { phase: "agent", label: "File read", durationMs: 32, status: "passed" },
+    { phase: "agent", label: "Other tool", durationMs: null, status: "failed" },
+    { phase: "agent", label: "Shell", durationMs: null, status: "inconclusive" },
+  ];
+  expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ runId: report.id, trace });
+  const planning = readFileSync(join(value.output, "planning.log"), "utf8");
+  expect(planning).toContain("1. File read: passed. 32 ms.");
+  expect(planning).toContain("Copilot planning: passed. Exit code: 0.");
+  const agent = readFileSync(join(value.output, "agent.log"), "utf8");
+  expect(agent).toContain("2. Other tool: failed. Duration unavailable.");
+  expect(agent).toContain("3. Shell: inconclusive. Duration unavailable. No completion status was recorded.");
+  expect(report.agent.execution.logHash).toBe(capture(value.output, "agent.log").sha256);
+  expect(output).not.toContain("private-fixture");
+  for (const file of ["planning.log", "agent.log", "result.json", "report.md"]) {
+    expect(readFileSync(join(value.output, file), "utf8")).not.toContain("private-fixture");
+  }
+  write(path, JSON.stringify({ runId: report.id, trace: [
+    { ...trace[0], arguments: "private-fixture-path" }, { ...trace[1], label: "private-fixture-name" },
+  ] }));
+  expect(retainedTrace(value.output, report.id)).toEqual([trace[0]]);
+  expect(retainedTrace(value.output, "another-run")).toEqual([]);
+});
+
+test("CI Facts gives a safe next step when the agent exits before it uses tools", () => {
+  const value = fixture("exit");
+  const { code, report } = run(value, { PR_VERIFY_FACTS: "true" });
+  expect(code).toBe(2);
+  const log = readFileSync(join(value.output, "agent.log"), "utf8");
+  expect(log).toContain("No tool activity was recorded.");
+  expect(log).toContain("Copilot verification agent: inconclusive. Exit code: 1.");
+  expect(log).toContain("Check the Copilot CLI installation and access for this workflow.");
+  expect(log).not.toContain("private-fixture");
+  expect(report.agent.gaps[0]).toContain("Exit code: 1.");
+});
+
+test("CI Facts replaces head-bound artifacts by name without a brief or a PR edit", async () => {
+  const value = fixture();
+  const { report } = run(value, { PR_VERIFY_FACTS: "true" });
+  const head = value.event.pull_request.head.sha;
+  const api = client(value.event, head, true);
+  const request = { ...api, raw: "", directory: value.output, factsRequested: true, conclusion: "success" };
+  const first = await publishComment(request);
+  expect(first.status).toBe("success");
+  const slots = api.artifacts.map(item => [item.name, item.id]);
+  const agent = first.artifacts.find(item => item.label === "Agent trace");
+  expect(api.artifacts.find(item => item.name === agent.name).body).toContain("File read");
+  const canonical = parseRecord(api.artifacts.find(item => item.name === "groundwork-report").body);
+  expect(canonical.record.run.id).toBe(report.id);
+  expect(JSON.stringify(canonical.record)).not.toContain("File read");
+  expect((await publishComment(request)).status).toBe("success");
+  expect(api.artifacts.map(item => [item.name, item.id])).toEqual(slots);
+  const writes = api.calls.filter(([route]) => route.startsWith("PUT "));
+  expect(writes).toHaveLength(2 * slots.length);
+  expect(writes.every(([, input]) => input.commit_oid === head)).toBe(true);
+  expect(api.calls.some(([route]) => route.startsWith("PATCH "))).toBe(false);
+  expect(api.current.body).toBe(value.event.pull_request.body);
+  expect(JSON.stringify(api.artifacts)).not.toContain("private-fixture");
+});
+
+test("CI Facts requires retained evidence and the verified head", async () => {
+  const value = fixture();
+  const { report } = run(value, { PR_VERIFY_FACTS: "true" });
+  const request = { raw: JSON.stringify(report), factsRequested: true, conclusion: "success" };
+  const stale = client(value.event, "newer-commit", true);
+  const result = await publishComment({ ...stale, ...request, directory: value.output });
+  expect(result.skipped).toContain("newer head");
+  expect(stale.calls.every(([route]) => route.startsWith("GET "))).toBe(true);
+  const api = client(value.event, value.event.pull_request.head.sha, true);
+  await expect(publishComment({ ...api, ...request })).rejects.toThrow("matching evidence");
+  write(join(value.output, "agent/observation.txt"), "Changed after verification");
+  await expect(publishComment({ ...api, ...request, directory: value.output })).rejects.toThrow("matching evidence");
+  expect(api.artifacts).toEqual([]);
 });
 
 test("a failed requested brief stage preserves verification and rejects an existing output brief", async () => {

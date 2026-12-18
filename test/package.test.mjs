@@ -29,6 +29,8 @@ test("the distributed CLI installs its skills and serves the bundled portal with
     const packaged = join(root, "package");
     const manifest = JSON.parse(readFileSync(join(packaged, "package.json"), "utf8"));
     run(realBun, [join(packaged, manifest.bin.groundwork), "install"], root, env);
+    const installed = readdirSync(join(home, ".agents", "skills"));
+    expect(installed).toEqual(expect.arrayContaining(["implement", "verify-work", "deliver-pr", "groundwork-facts"]));
     for (const entry of readdirSync(join(packaged, "skills"), { withFileTypes: true })) {
       if (!entry.isDirectory() || !existsSync(join(packaged, "skills", entry.name, "SKILL.md"))) continue;
       const skill = join(home, ".agents", "skills", entry.name);
@@ -105,18 +107,28 @@ test("the distributed CLI installs its skills and serves the bundled portal with
     expect(map).toContain("[saving] -> [storage]");
     expect(map).toContain("Implementation paths: src/save.mjs");
     run("git", ["init", "--quiet"], project, env);
-    const verified = run(realBun, [join(home, ".agents/skills/verify-work/verify.mjs"), "verify"], project, env);
+    const cli = join(home, ".agents/skills/verify-work/verify.mjs");
+    const verified = run(realBun, [cli, "verify"], project, env);
     const id = verified.match(/^Run: (.+)$/m)[1];
-    const record = JSON.parse(run(realBun, ["--eval", `
+    const report = run(realBun, [cli, "view", "report", id], project, env);
+    expect(report).toContain(`Run: ${id}`);
+    expect(report).toContain("PASSED check: The installed CLI retains its record");
+    const facts = run(realBun, [cli, "facts", "--run", id], project, env);
+    const overview = facts.split("\n").find(line => line.endsWith("/groundwork-report.html"));
+    expect(overview).toBeDefined();
+    const [record, preview] = JSON.parse(run(realBun, ["--eval", `
       import { readFileSync } from "node:fs";
       import { join } from "node:path";
       import { parseRecord } from ${JSON.stringify(join(packaged, "lib/report.mjs"))};
       import { evidenceStore } from ${JSON.stringify(join(packaged, "lib/store.mjs"))};
-      console.log(JSON.stringify(parseRecord(readFileSync(join(evidenceStore(process.cwd()).runs, ${JSON.stringify(id)}, "report.md"), "utf8"))));
+      const paths = [join(evidenceStore(process.cwd()).runs, ${JSON.stringify(id)}, "report.md"), ${JSON.stringify(overview)}];
+      console.log(JSON.stringify(paths.map(path => parseRecord(readFileSync(path, "utf8")))));
     `], project, env));
     expect(record.record.run.id).toBe(id);
     expect(record.record.status).toBe("passed");
     expect(record.record.checks[0].name).toBe("check");
+    expect(preview.record).toEqual(record.record);
+    expect(preview.publication.status).toBe(record.record.status);
     expect(existsSync(join(project, ".groundwork/runs"))).toBe(false);
     expect(existsSync(join(project, ".groundwork/latest"))).toBe(false);
     const scope = join(realpathSync(home), ".cache", "groundwork", "portal");

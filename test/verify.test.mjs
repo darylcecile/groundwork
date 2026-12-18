@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { catalogueIssues, configFiles, loadConfig } from "../lib/config.mjs";
+import { previousSharedInstruction } from "../lib/layout.mjs";
 import { evidenceStore } from "../lib/store.mjs";
 import { parseRecord, renderRecord } from "../lib/report.mjs";
 import { githubAPI } from "../lib/github.mjs";
@@ -16,9 +17,10 @@ import { githubAPI } from "../lib/github.mjs";
 const cli = fileURLToPath(new URL("../skills/verify-work/verify.mjs", import.meta.url));
 const realBun = realpathSync(process.execPath);
 const directories = [];
-let previousStateHome;
+let previousStateHome, cliHome;
 
 beforeEach(() => {
+  cliHome = temporaryDirectory();
   previousStateHome = process.env.GROUNDWORK_STATE_HOME;
   process.env.GROUNDWORK_STATE_HOME = temporaryDirectory();
 });
@@ -40,9 +42,12 @@ function write(root, path, content) {
   writeFileSync(join(root, path), content);
 }
 
-function invoke(root, args, env = {}) {
-  const result = spawnSync(realBun, [cli, ...args], { cwd: root, encoding: "utf8",
-    env: { ...process.env, PATH: `${dirname(realBun)}:${process.env.PATH}`, GROUNDWORK_PORTAL: "0", ...env } });
+function invoke(root, args, env = {}, input) {
+  const home = env.HOME ?? cliHome;
+  const result = spawnSync(realBun, [cli, ...args], { cwd: root, encoding: "utf8", input,
+    env: { ...process.env, PATH: `${dirname(realBun)}:${process.env.PATH}`, GROUNDWORK_PORTAL: "0",
+      HOME: home, XDG_CONFIG_HOME: join(home, ".config"), CLAUDE_CONFIG_DIR: join(home, ".claude"),
+      CODEX_HOME: join(home, ".codex"), COPILOT_HOME: join(home, ".copilot"), ...env } });
   return { code: result.status, output: result.stdout + result.stderr };
 }
 
@@ -126,14 +131,14 @@ if (method === "GET" && path?.startsWith("/repos/example/project/pulls?")) send(
 if (method === "POST" && path === "/repos/example/project/pulls") { state.created++; state.title = body.title; state.body = body.body; state.draft = body.draft; send(pull(), 201); }
 if (method === "GET" && path === "/repos/example/project/pulls/7") send(pull());
 if (method === "PATCH" && path === "/repos/example/project/pulls/7") { Object.assign(state, body); send(pull()); }
-if (method === "GET" && path === "/repos/example/project/pulls/7/files?per_page=100") send([state.files.map(filename => ({ filename }))]);
+if (method === "GET" && path === "/repos/example/project/pulls/7/files?per_page=100") send([state.files.map(file => typeof file === "string" ? { filename: file } : file)]);
 if (method === "GET" && path === "/repos/example/project/commits/" + state.head + "/statuses?per_page=100") send([state.statuses]);
 const author = { id: 41, login: "publisher", type: "User" };
 if (path?.includes("/artifacts")) {
   if (!state.artifactsAvailable) send({ message: "Not Found" }, 404);
   if (method === "GET") send([state.artifacts]);
   if (method === "PUT") {
-    const name = path.split("/").at(-1);
+    const name = decodeURIComponent(path.split("/").at(-1));
     let artifact = state.artifacts.find(item => item.name === name);
     if (!artifact) { artifact = { id: 100 + state.artifacts.length, number: state.artifacts.length + 1, name, creator: author }; state.artifacts.push(artifact); }
     Object.assign(artifact, body);
@@ -168,6 +173,17 @@ send({ message: "Unexpected request: " + args.join(" ") }, 400);
     state: () => JSON.parse(readFileSync(statePath, "utf8")) };
 }
 
+function expectLocalWorkflow(instructions) {
+  expect(instructions).toContain("`implement` and `verify-work`");
+  expect(instructions).toContain("`groundwork-facts` and `deliver-pr`");
+  expect(instructions).toContain("before any authorized push");
+  expect(instructions).toContain("`groundwork view report <id>`");
+  expect(instructions).toContain("`groundwork facts --run <id>`");
+  expect(instructions).toContain("`groundwork create pr --run <id> --delivery <file> --facts`");
+  expect(instructions).toContain("`groundwork publish pr --run <id> --facts`");
+  expect(instructions).toContain("`groundwork view pr`");
+}
+
 test("fresh project setup keeps owned files under .groundwork and is repeatable", () => {
   const root = temporaryDirectory();
   expect(invoke(root, ["init"]).code).toBe(0);
@@ -175,8 +191,10 @@ test("fresh project setup keeps owned files under .groundwork and is repeatable"
   expect(readdirSync(join(root, ".groundwork")).sort()).toEqual([".gitignore", "VERIFY.md", "guides", "verify.d"]);
   const ignores = readFileSync(join(root, ".groundwork/.gitignore"), "utf8");
   expect(ignores).toBe("/plans/\n/tasks/\n/tmp/\n");
-  expect(readFileSync(join(root, "AGENTS.md"), "utf8")).toContain("`.groundwork/VERIFY.md`");
-  expect(readFileSync(join(root, "AGENTS.md"), "utf8")).toContain("`.groundwork/verify.d/`");
+  const instructions = readFileSync(join(root, "AGENTS.md"), "utf8");
+  expect(instructions).toContain("`.groundwork/VERIFY.md` and `.groundwork/verify.d/`");
+  expectLocalWorkflow(instructions);
+  expect(readFileSync(join(root, ".groundwork/VERIFY.md"), "utf8")).toContain("`groundwork facts --run <id>`");
   expect(loadConfig(root).checks).toEqual({});
   const initialized = snapshot(root);
   expect(invoke(root, ["init"]).code).toBe(0);
@@ -195,10 +213,10 @@ test("fresh project setup keeps owned files under .groundwork and is repeatable"
 const oldProjectInstruction = "## Verification workflow\n\nUse the `verify-work` skill for implementation tasks. Read `VERIFY.md` for this project's behaviour guide and use `verify.json` for repeatable checks.\n";
 const oldGlobalInstruction = "## Verification workflow\n\nUse the `verify-work` skill for implementation tasks. Follow its workflow in normal chat, using the project's `VERIFY.md` and `verify.json` when present. Set up project verification files when I ask to adopt the framework.\n";
 
-test("project setup migrates legacy files, preserves content and instruction links, and is repeatable", () => {
+test.each([["legacy", oldProjectInstruction], ["shared", previousSharedInstruction]])("project setup migrates %s instructions, preserves content and links, and is repeatable", (_, previous) => {
   const root = temporaryDirectory();
   const shared = join(temporaryDirectory(), "instructions.md");
-  writeFileSync(shared, `Keep our existing architecture.\n\n${oldProjectInstruction}\n## Other rules\nPreserve these.\n`);
+  writeFileSync(shared, `Keep our existing architecture.\n\n${previous}\n## Other rules\nPreserve these.\n`);
   symlinkSync(shared, join(root, "AGENTS.md"));
   write(root, ".gitignore", "dist/\n/.verify/\n");
   write(root, "VERIFY.md", "Our existing behaviour guide.\n");
@@ -217,6 +235,9 @@ test("project setup migrates legacy files, preserves content and instruction lin
   expect(instructions).toEndWith("## Other rules\nPreserve these.\n");
   expect(instructions.match(/## Verification workflow/g)).toHaveLength(1);
   expect(instructions).toContain("`.groundwork/verify.d/`");
+  expect(instructions).toContain("`groundwork trace status`");
+  expect(instructions).toContain("`groundwork verify --trace current`");
+  expectLocalWorkflow(instructions);
   expect(realpathSync(join(root, "AGENTS.md"))).toBe(shared);
   expect(invoke(root, ["init"]).code).toBe(0);
   expect(readFileSync(join(root, "AGENTS.md"), "utf8")).toBe(instructions);
@@ -372,10 +393,10 @@ test("init preserves colliding legacy run IDs and custom files while moving all 
   expect(existsSync(join(root, ".verify"))).toBe(false);
 });
 
-test("personal install preserves shared instruction symlinks and existing content", () => {
+test.each([["legacy", oldGlobalInstruction], ["shared", previousSharedInstruction]])("personal install updates %s instructions and preserves symlinks and existing content", (_, previous) => {
   const home = temporaryDirectory();
   const shared = join(home, "shared.md");
-  write(home, "shared.md", `Existing personal rules.\n\n${oldGlobalInstruction}\n## Keep this section\nCustom instructions.\n`);
+  write(home, "shared.md", `Existing personal rules.\n\n${previous}\n## Keep this section\nCustom instructions.\n`);
   for (const target of [".copilot/copilot-instructions.md", ".config/opencode/AGENTS.md"]) {
     mkdirSync(dirname(join(home, target)), { recursive: true });
     symlinkSync(shared, join(home, target));
@@ -386,6 +407,7 @@ test("personal install preserves shared instruction symlinks and existing conten
   expect(instructions).toStartWith("Existing personal rules.\n");
   expect(instructions).toEndWith("## Keep this section\nCustom instructions.\n");
   expect(instructions).toContain("`.groundwork/VERIFY.md` and `.groundwork/verify.d/`");
+  expectLocalWorkflow(instructions);
   expect(instructions.match(/## Verification workflow/g)).toHaveLength(1);
   expect(realpathSync(join(home, ".agents/skills/verify-work"))).toBe(realpathSync(dirname(cli)));
   expect(invoke(home, ["install"], env).code).toBe(0);
@@ -930,6 +952,247 @@ test("local init, verification and saved reports work while GitHub is unavailabl
   expect(github.state().calls).toEqual([]);
 });
 
+test("facts previews the selected run and local project changes offline without rerunning checks", () => {
+  const repo = temporaryDirectory();
+  const root = join(repo, "client");
+  const github = fakeGitHub({ denied: true });
+  const executions = join(temporaryDirectory(), "executions.txt");
+  git(repo, "init", "--quiet");
+  write(root, "app.txt", "before");
+  write(root, "large.txt", "small\n");
+  expect(invoke(root, ["init"], github.env).code).toBe(0);
+  setChecks(root, {
+    selected: { command: `printf 'checked\\n' >> '${executions}'`, expect: "Verify the selected change" },
+    later: { command: "false", expect: "A later check fails" },
+  });
+  git(repo, "add", ".");
+  git(repo, "-c", "user.name=Verification Test", "-c", "user.email=verify@example.test", "commit", "-qm", "Base");
+  write(root, "app.txt", "after\nread <settings> & apply\n");
+  write(root, "large.txt", `oversized-line${"x".repeat(140 * 1024)}\n`);
+  write(root, "settings.txt", "untracked settings value");
+  expect(invoke(root, ["verify", "selected"], github.env).code).toBe(0);
+  const { data, directory } = saved(root);
+  expect(invoke(root, ["verify", "later"], github.env).code).toBe(1);
+  const latest = saved(root).data.id;
+  const brief = ".groundwork/tmp/delivery.json";
+  write(root, brief, JSON.stringify({ version: 1, title: "Change the client settings", summary: "Use the new client settings.",
+    why: "Keep the settings in one file.", changes: ["Read the settings file."], limitations: [], visuals: [],
+    chapters: [{ title: "Client settings", summary: "Read the new settings.", files: ["app.txt", "settings.txt"], visuals: [] }] }));
+  const args = ["facts", "--run", data.id, "--delivery", brief];
+  expect(invoke(root, args, github.env).output).toContain("--base");
+  const preview = invoke(root, [...args, "--base", "HEAD"], github.env);
+  expect(preview.code).toBe(0);
+  function document(result, name) {
+    const path = result.output.split("\n").find(line => line.startsWith(`${directory}/`) && line.endsWith(`/${name}.html`));
+    expect(path).toBeDefined();
+    return readFileSync(path, "utf8");
+  }
+  const overview = parseRecord(document(preview, "groundwork-report"));
+  expect(overview.record.run.id).toBe(data.id);
+  function listRows(html) {
+    return html.replace(/<!--[\s\S]*?-->/g, "").split(/<li\b[^>]*>/).slice(1)
+      .map(row => row.split("</li>", 1)[0].replace(/<[^>]+>/g, " ").trim().split(/\s+/));
+  }
+  const tour = document(preview, "Code tour");
+  expect(tour).toContain("read &lt;settings&gt; &amp; apply");
+  expect(tour).not.toContain("<settings>");
+  expect(tour).toContain("No newline at end of file");
+  expect(tour).toContain("large.txt");
+  expect(tour).not.toContain("oversized-line");
+  expect(tour).not.toContain("untracked settings value");
+  const rows = listRows(tour);
+  expect(rows.find(row => row.includes("app.txt"))).toEqual(expect.arrayContaining(["+2", "−1"]));
+  expect(rows.find(row => row.includes("settings.txt"))).toContain("added");
+
+  const log = join(directory, data.checks[0].log);
+  renameSync(log, `${log}.saved`);
+  const missing = invoke(root, ["facts", "--run", data.id], github.env);
+  renameSync(`${log}.saved`, log);
+  expect(missing.code).toBe(2);
+  const html = document(missing, "groundwork-report");
+  const claims = listRows(html);
+  const selected = claims.find(row => row.join(" ").includes("Verify the selected change"));
+  expect(selected).toContain("inconclusive");
+  expect(claims.map(row => row.join(" "))).toContainEqual(expect.stringContaining(`Evidence is missing or empty: ${data.checks[0].log}`));
+  expect(parseRecord(html).record).toEqual(overview.record);
+  expect(overview.record.status).toBe("passed");
+
+  write(root, "app.txt", "changed again");
+  git(repo, "add", ".");
+  git(repo, "-c", "user.name=Verification Test", "-c", "user.email=verify@example.test", "commit", "-qm", "Different source");
+  const mismatch = invoke(root, [...args, "--base", "HEAD^"], github.env);
+  expect(mismatch.code).toBe(2);
+  expect(mismatch.output).toContain("The current source does not match the selected run");
+  const stale = invoke(root, ["facts", "--run", data.id], github.env);
+  expect(stale.code).toBe(2);
+  expect(stale.output).toContain("Source changed");
+  const report = parseRecord(document(stale, "groundwork-report"));
+  expect(report.record.run.source).toEqual(data.source);
+  expect(report.publication.status).toBe("inconclusive");
+  expect(saved(root).data.id).toBe(latest);
+  expect(JSON.parse(readFileSync(join(directory, "result.json"), "utf8"))).toEqual(data);
+  expect(readFileSync(executions, "utf8")).toBe("checked\n");
+  expect(github.state().calls).toEqual([]);
+});
+
+const traceShell = { OPENCODE_SESSION_ID: "", CLAUDE_CODE_SESSION_ID: "", CODEX_THREAD_ID: "", COPILOT_AGENT_SESSION_ID: "", GROUNDWORK_AGENT_PHASE: "" };
+
+test("one user installation keeps the same session separate in adopted projects and ignores other folders", () => {
+  const outside = temporaryDirectory();
+  git(outside, "init", "--quiet");
+  const root = project();
+  const child = join(root, "client");
+  git(root, "init", "--quiet", child);
+  write(child, ".groundwork/verify.json", '{"checks":{}}');
+  write(child, "src/app.js", "");
+  const nested = join(root, "vendor");
+  git(root, "init", "--quiet", nested);
+  write(root, "notes/.groundwork/VERIFY.md", "Guide only");
+  write(root, "notes/.groundwork/verify.d/folder.json/readme", "");
+  write(root, "docs/VERIFY.md", "Guide only");
+  write(root, "other/verify.json", "{}");
+  const checkouts = [root, outside].map(snapshot);
+  const env = { ...traceShell, COPILOT_AGENT_SESSION_ID: "shared" };
+  const trace = (cwd, ...args) => invoke(cwd, ["trace", ...args], env);
+  const hook = (cwd, toolName, scope = ["--user"]) => {
+    const input = JSON.stringify({ sessionId: "shared", toolName, cwd: root });
+    expect(invoke(cwd, ["trace", "hook", ...scope, "copilot", "success"], env, input)).toEqual({ code: 0, output: "" });
+  };
+  const installed = trace(outside, "install", "current");
+  expect(installed.code).toBe(0);
+  expect(installed.output).toContain(cliHome);
+  const configHome = join(cliHome, ".copilot");
+  const config = snapshot(configHome);
+  const before = snapshot(process.env.GROUNDWORK_STATE_HOME);
+  for (const cwd of [outside, nested, join(root, "notes"), join(root, "docs"), join(root, "other")]) {
+    expect(trace(cwd, "status").output).toContain("User hooks installed. Capture is inactive");
+    hook(cwd, "bash");
+  }
+  hook(root, "bash", []); // A project hook left by an older installation.
+  expect(snapshot(process.env.GROUNDWORK_STATE_HOME)).toEqual(before);
+  hook(root, "view");
+  hook(join(child, "src"), "edit");
+  hook(child, "create");
+  expect(trace(root, "status").output).toContain("Current session: 1 tool call.");
+  expect(trace(child, "status").output).toContain("Current session: 2 tool calls.");
+  expect(snapshot(configHome)).toEqual(config);
+  expect([root, outside].map(snapshot)).toEqual(checkouts);
+  const id = trace(root, "list").output.split(" ")[0];
+  const retained = trace(child, "list");
+  expect(retained.output).toStartWith(`${id}  copilot  2 tool calls`);
+  expect(trace(root, "clear", id).code).toBe(0);
+  expect(trace(root, "list").output).toContain("No implementation traces");
+  expect(trace(outside, "uninstall", "current").code).toBe(0);
+  hook(child, "bash");
+  expect(trace(child, "list")).toEqual(retained);
+  expect([root, outside].map(snapshot)).toEqual(checkouts);
+});
+
+test("trace status and verification match only the current agent session", () => {
+  const root = project({ check: { command: "echo checked", expect: "The check passes" } });
+  const current = { ...traceShell, OPENCODE_SESSION_ID: "private-session" };
+  const nested = { ...current, CODEX_THREAD_ID: "nested" };
+  const status = env => invoke(root, ["trace", "status"], env).output;
+  const verify = ["verify", "--trace", "current"];
+  expect(status(traceShell)).toContain("No agent session");
+  expect(status(current)).toContain("hooks not installed");
+  expect(invoke(root, ["trace", "install", "current"], nested).code).toBe(2);
+  expect(invoke(root, ["trace", "install", "current"], current).output).toContain("Installed opencode user hooks");
+  function hook(sessionID, tool) {
+    const input = JSON.stringify({ sessionID, id: "call", tool });
+    expect(invoke(root, ["trace", "hook", "--user", "opencode", "success"], traceShell, input)).toEqual({ code: 0, output: "" });
+  }
+  hook(current.OPENCODE_SESSION_ID, "read");
+  hook("other-session", "shell");
+  const unknown = { ...traceShell, OPENCODE_SESSION_ID: "unknown-session" };
+  expect(status(unknown)).toContain("No activity");
+  expect(invoke(root, verify, unknown).code).toBe(2);
+  expect(invoke(root, ["verify"], unknown).code).toBe(0);
+  expect(saved(root).data.agentTrace).toBeUndefined();
+  expect(status(nested)).toContain("ambiguous");
+  expect(invoke(root, verify, nested).code).toBe(2);
+  const ready = status(current);
+  expect(ready).toContain("--trace current");
+  expect(ready).not.toContain(current.OPENCODE_SESSION_ID);
+  expect(invoke(root, verify, current).code).toBe(0);
+  expect(saved(root).data.agentTrace).toEqual([expect.objectContaining({ harness: "opencode", label: "File read" })]);
+  expect(invoke(root, ["verify", "--trace", "none"], current).code).toBe(0);
+  expect(saved(root).data.agentTrace).toBeUndefined();
+  expect(invoke(root, ["trace", "uninstall", "current"], current).code).toBe(0);
+  expect(status(current)).toContain("hooks not installed");
+});
+
+test("Facts previews and publishes only the implementation activity selected at verification", () => {
+  const root = project({ check: { command: "echo checked", expect: "The check passes", reuse: true } });
+  const plan = ".groundwork/plans/task.json";
+  write(root, plan, JSON.stringify({ goal: "Check the change", requirements: [{ id: "change", expect: "The check passes", checks: ["check"] }] }));
+  const hook = (event, input, phase = "") => {
+    const result = invoke(root, ["trace", "hook", "--user", "claude", event], { GROUNDWORK_AGENT_PHASE: phase }, input);
+    expect(result).toEqual({ code: 0, output: "" });
+  };
+  const list = () => invoke(root, ["trace", "list"]).output.trim().split("\n");
+  const bash = JSON.stringify({ session_id: "selected", tool_use_id: "first", tool_name: "Bash", tool_input: { command: "false" } });
+  expect(invoke(root, ["trace", "install", "claude"]).code).toBe(0);
+  git(root, "add", ".");
+  git(root, "-c", "user.name=Verification Test", "-c", "user.email=verify@example.test", "commit", "-qm", "Add the project checks");
+  const empty = list();
+  hook("start", "{");
+  hook("start", bash, "planning");
+  expect(list()).toEqual(empty);
+  hook("start", bash);
+  hook("failure", bash);
+  const [row] = list();
+  expect(row).toMatch(/^\S+\s+claude\s+1 tool call\s+\d{4}-/);
+  const id = row.split(" ")[0];
+  const verify = ["verify", "--plan", plan];
+  expect(invoke(root, verify).code).toBe(0);
+  const plain = saved(root).data;
+  expect(plain.agentTrace).toBeUndefined();
+
+  const read = session => JSON.stringify({ session_id: session, tool_use_id: "second", tool_name: "Read" });
+  hook("start", read("other"));
+  const sessions = list();
+  expect(sessions).toHaveLength(2);
+  expect(invoke(root, [...verify, "--trace", id]).code).toBe(0);
+  const { data, directory } = saved(root);
+  expect(data.agentTrace).toEqual([expect.objectContaining({ phase: "implementation", harness: "claude", label: "Shell", status: "failed" })]);
+  expect(data.checks[0].receipt.disposition).toBe("reused");
+  expect(data.coverage).toEqual(plain.coverage);
+  const record = parseRecord(readFileSync(join(directory, "report.md"), "utf8")).record;
+  expect(record.status).toBe("passed");
+  expect(JSON.stringify(record)).not.toContain("agentTrace");
+
+  hook("start", read("selected"));
+  hook("success", read("selected"));
+  expect(list().find(line => line.startsWith(id))).toContain("2 tool calls");
+  const preview = invoke(root, ["facts", "--run", data.id]);
+  expect(preview.code).toBe(0);
+  const path = preview.output.split("\n").find(line => line.endsWith("/Agent trace.html"));
+  const local = readFileSync(path, "utf8");
+  expect(invoke(root, ["trace", "clear", id]).code).toBe(0);
+  expect(list()).toEqual(sessions.filter(line => !line.startsWith(id)));
+  const invalid = invoke(root, [...verify, "--trace", id]);
+  expect(invalid.code).toBe(2);
+  expect(invalid.output).toMatch(/trace/i);
+  const github = fakeGitHub({ head: git(root, "rev-parse", "HEAD"), artifactsAvailable: true });
+  const published = invoke(root, ["publish", "pr", "7", "--run", data.id, "--facts"], github.env);
+  expect(published.code).toBe(0);
+  const { artifacts } = github.state();
+  const remote = parseRecord(artifacts.find(item => item.name === "groundwork-report").body);
+  expect(remote.record).toEqual(record);
+  expect(remote.publication.status).toBe("passed");
+  for (const html of [local, artifacts.find(item => item.name === "Agent trace").body]) {
+    const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(text).toContain("Claude Code");
+    expect(text).toContain("Implementation");
+    expect(text).toContain("1 tool call");
+    expect(text).toMatch(/Shell.*Failed/);
+  }
+  expect(invoke(root, ["trace", "uninstall", "claude"]).code).toBe(0);
+  hook("start", bash);
+  expect(list()).toEqual(sessions.filter(line => !line.startsWith(id)));
+}, 15_000);
+
 test("historical saved results without report.md can still be viewed without being rewritten", () => {
   const root = project({ check: { command: "true", expect: "A historical check passes" } });
   expect(invoke(root, ["verify"]).code).toBe(0);
@@ -1033,6 +1296,62 @@ test("create pr uses a saved run and brief, returns its PR after partial failure
   expect(readFileSync(join(run.directory, "result.json"), "utf8")).toBe(frozen);
   expect(git(root, "status", "--porcelain")).toBe("");
 });
+
+test("create pr --facts validates the brief before creation and delivers the saved trace on creation and reuse", () => {
+  const repo = temporaryDirectory();
+  const root = join(repo, "client");
+  git(repo, "init", "--quiet", "-b", "feature");
+  write(root, "old-app.txt", "settings\nbefore\n");
+  expect(invoke(root, ["init"]).code).toBe(0);
+  setChecks(root, { check: { command: "echo checked", expect: "Verify the client" } });
+  expect(invoke(root, ["trace", "install", "copilot"]).code).toBe(0);
+  git(repo, "add", ".");
+  git(repo, "-c", "user.name=Verification Test", "-c", "user.email=verify@example.test", "commit", "-qm", "Base");
+  const baseSha = git(repo, "rev-parse", "HEAD");
+  git(root, "mv", "old-app.txt", "app.txt");
+  write(root, "app.txt", "settings\nafter\n");
+  git(repo, "-c", "user.name=Verification Test", "-c", "user.email=verify@example.test", "commit", "-qam", "Update the client");
+  const head = git(repo, "rev-parse", "HEAD");
+  const env = { ...traceShell, COPILOT_AGENT_SESSION_ID: "client" };
+  const input = JSON.stringify({ sessionId: "client", toolName: "edit" });
+  expect(invoke(root, ["trace", "hook", "--user", "copilot", "success"], env, input).code).toBe(0);
+  expect(invoke(root, ["verify", "--trace", "current"], env).code).toBe(0);
+  const { data } = saved(root);
+  const github = fakeGitHub({ head, baseSha, artifactsAvailable: true, files: [
+    { filename: "client/app.txt", previous_filename: "client/old-app.txt", status: "renamed", additions: 1, deletions: 1,
+      patch: "@@ -1,2 +1,2 @@\n settings\n-before\n+after" },
+    "client/extra.txt", "outside.txt",
+  ] });
+  const path = ".groundwork/tmp/delivery.json";
+  const args = ["create", "pr", "--run", data.id, "--delivery", path, "--facts", "--base", "main", "--draft"];
+  const brief = { version: 1, title: "Update the client", summary: "Use the new client settings.", why: "Keep the client up to date.",
+    changes: ["Update the application."], limitations: [], visuals: [],
+    chapters: [{ title: "Settings", summary: "Review the client settings.", files: ["app.txt"], visuals: [], flow: {} }] };
+  write(root, path, JSON.stringify(brief));
+  expect(invoke(root, args, github.env).output).toContain("chapter flow");
+  expect(github.state().created).toBe(0);
+  delete brief.chapters[0].flow;
+  write(root, path, JSON.stringify(brief));
+  for (const attempt of [1, 2]) {
+    expect(invoke(root, args, github.env).code).toBe(0);
+    const { created, artifacts, calls, body } = github.state();
+    expect(created).toBe(1);
+    expect(calls.filter(call => call.args.includes("PUT"))).toHaveLength(3 * attempt);
+    expect(calls.filter(call => call.args.includes("PATCH"))).toHaveLength(attempt);
+    expect(body).toContain("Agent trace");
+    expect(artifacts).toHaveLength(3);
+    expect(artifacts.every(item => item.commit_oid === head && item.type === "embedded_html")).toBe(true);
+    const artifact = name => artifacts.find(item => item.name.startsWith(`${name}-`)).body;
+    expect(parseRecord(artifact("groundwork-report")).record.run.id).toBe(data.id);
+    expect(artifact("Agent trace")).toContain("Copilot CLI");
+    const tour = artifact("Code tour");
+    expect(tour.replace(/<[^>]+>/g, " ")).toMatch(/app\.txt\s+renamed[\s\S]*\bbefore\b[\s\S]*\bafter\b/);
+    expect(tour).not.toContain("old-app.txt");
+    expect(tour).toContain("extra.txt");
+    expect(tour).toContain(`/compare/${baseSha}...${head}#diff-`);
+    expect(tour).not.toContain("outside.txt");
+  }
+}, 15_000);
 
 test.each([false, true])("CLI screenshots preserve binary stdin, length and safe child logging (Actions: %s)", async actions => {
   const github = fakeGitHub({ host: "github.com" });

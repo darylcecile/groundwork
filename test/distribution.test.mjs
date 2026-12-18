@@ -61,7 +61,9 @@ test("install discovers every bundled skill and preserves unrelated personal ski
   write(join(source, "skills/shared/readme.md"), "Supporting files, not a skill.");
   write(join(installedSkill(value.home, "personal-work"), "SKILL.md"), "Personal content\n");
   value.run(process.execPath, [cli(source), "install"]);
-  for (const id of ["verify-work", "review-work"]) expect(realpathSync(installedSkill(value.home, id))).toBe(realpathSync(join(source, "skills", id)));
+  for (const id of ["implement", "verify-work", "groundwork-facts", "deliver-pr", "review-work"]) {
+    expect(realpathSync(installedSkill(value.home, id))).toBe(realpathSync(join(source, "skills", id)));
+  }
   expect(existsSync(installedSkill(value.home, "shared"))).toBe(false);
   const instructions = readFileSync(join(value.home, ".copilot/copilot-instructions.md"), "utf8");
   expect(instructions).toContain("`.groundwork/VERIFY.md` and `.groundwork/verify.d/`");

@@ -1,12 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { assess, capture } from "../lib/model.mjs";
-import { prepareDelivery } from "../lib/pr-delivery.mjs";
+import { isAbsolute, join } from "node:path";
+import { localFiles } from "../lib/facts-diff.mjs";
+import { assess, capture, compareTrials, inspectDriver } from "../lib/model.mjs";
+import { deliveryMetrics, prepareDelivery, prepareFacts, validateDelivery } from "../lib/pr-delivery.mjs";
 import { createDescription } from "../lib/pr-description.mjs";
 import { makeRecord, parseRecord, renderRecord } from "../lib/report.mjs";
 import { listRecords, publishRecord, statusContext } from "../lib/pr-records.mjs";
+import { git } from "../lib/runner.mjs";
 
 const target = { owner: "consumer", repo: "project", number: 42, headSha: "head-commit" };
 const base = "/repos/consumer/project";
@@ -587,4 +590,268 @@ test("delivery validates declared changed files and exact retained image hashes 
   fixture.brief.chapters[0].files = ["src/view.ts"];
   writeFileSync(join(fixture.directory, "ui/current.png"), "changed screenshot");
   expect(fixture.prepare).toThrow("Screenshot evidence changed");
+});
+
+test("delivery keeps the request, milestones and correctness requirements for selected measurements", () => {
+  const { brief, input } = deliveryFixture();
+  const validate = fields => validateDelivery({ ...brief, ...fields }, ["src/view.ts"]);
+  const intent = { request: "Reduce lookups.", constraints: ["Keep all rows."], paths: ["src/**/*.ts"] };
+  const milestones = [{ at: "2026-11-16T11:00:00Z", kind: "review", summary: "Check all rows.", by: "human", requirement: "app" }];
+  const metric = { check: "app", name: "lookups", requires: ["app"] };
+  const selected = validate({ intent, milestones, metrics: [metric, { ...metric, before: { check: "app", name: "original" } }] });
+  expect(selected).toMatchObject({ intent, milestones });
+  input.record.checks[0].measurements = [{ name: "lookups", value: 5, unit: "calls" }, { name: "original", value: 19, unit: "calls" }];
+  const [current, paired] = deliveryMetrics(input.record, selected.metrics);
+  expect(current).toMatchObject({ after: 5, requires: ["app"] });
+  expect(paired).toMatchObject({ before: 19, after: 5, requires: ["app"] });
+  expect(() => validate({ intent: { ...intent, approved: true } })).toThrow("intent");
+  expect(() => validate({ intent: { ...intent, paths: ["../other"] } })).toThrow("project-relative globs");
+  expect(() => validate({ milestones: [{ ...milestones[0], by: "unknown" }] })).toThrow("events.by");
+  expect(() => validate({ metrics: [{ ...metric, requires: [1] }] })).toThrow("requirement IDs");
+});
+
+function lookupTrial(index, value, status = "passed") {
+  return { index, status, context: { searches: 5 }, problems: [], stages: [], metrics: [],
+    observations: [{ kind: "assertion", status, observed: status === "failed" ? "Five rows are missing." : "All rows are present." }],
+    measurements: [{ name: "lookups", value, unit: "calls" }] };
+}
+
+test("delivery retains both raw medians when a failed assertion stops the budget comparison", () => {
+  const { record } = run("lost-rows", "failed");
+  const baseline = [lookupTrial(1, 18), lookupTrial(2, 20)];
+  const trials = [lookupTrial(1, 13, "failed"), lookupTrial(2, 15)];
+  const comparison = compareTrials("measurement", baseline, trials, { lookups: { unit: "calls", maxRegressionPercent: 5, direction: "lower" } });
+  Object.assign(record.checks[0], { baseline, trials, comparison });
+  expect(deliveryMetrics(record)).toEqual([{ check: "app", name: "lookups", label: "app: lookups", unit: "calls",
+    before: 19, baselineSamples: [18, 20], after: 14, samples: [13, 15],
+    context: { searches: 5, "Recorded check comparison": "failed" } }]);
+  expect(comparison).toMatchObject({ status: "failed", measurements: [] });
+});
+
+test("delivery skips raw baselines with missing, incompatible or invalid trial evidence", () => {
+  const { record } = run("unmatched", "failed");
+  const check = record.checks[0];
+  check.trials = [lookupTrial(1, 14, "failed"), lookupTrial(2, 14)];
+  check.comparison = { status: "failed", reason: "The candidate failed verification.", measurements: [] };
+  const first = lookupTrial(1, 19);
+  const second = lookupTrial(2, 19);
+  for (const baseline of [[first], [first, first], [first, { ...second, context: { searches: 6 } }],
+    [first, { ...second, measurements: [] }], [first, lookupTrial(2, NaN)],
+    [first, { ...second, measurements: [{ name: "lookups", value: 19, unit: "ms" }] }]]) {
+    check.baseline = baseline;
+    expect(deliveryMetrics(record)[0].before).toBeUndefined();
+  }
+  check.baseline = [first, second];
+  for (const trial of [...check.baseline, ...check.trials]) trial.context = { runnerPlatform: "darwin", runnerArchitecture: "arm64" };
+  expect(deliveryMetrics(record)[0].before).toBeUndefined();
+});
+
+const previewHTML = delivery => delivery.preview().map(path => readFileSync(path, "utf8")).join("");
+
+test("Facts embeds only selected baseline and current step images from retained evidence without a brief", async () => {
+  const { input, directory } = deliveryFixture();
+  const check = input.record.checks[0];
+  const gif = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+  const current = readFileSync(join(directory, "ui/current.png"));
+  writeFileSync(join(directory, "ui/vector.svg"), "<svg/>");
+  check.artifacts.push(capture(directory, "ui/vector.svg"));
+  function trial(phase, screenshot, bytes) {
+    const prefix = phase === "baseline" ? "app/baseline/artifacts" : "app/artifacts";
+    const boundary = join(directory, prefix);
+    mkdirSync(boundary, { recursive: true });
+    writeFileSync(join(boundary, screenshot), bytes);
+    const path = join(boundary, "result.json");
+    const step = { id: "open", action: "Open the view.", expected: "One row.", actual: "One row.", status: "passed", screenshot };
+    writeFileSync(path, JSON.stringify({ facts: { steps: [step] } }));
+    const observed = inspectDriver(path, directory, { prefix, boundary, check: "app", trial: 1 });
+    check.artifacts.push(...observed.artifacts);
+    return { phase, index: 1, status: "passed", ...observed };
+  }
+  check.baseline = [trial("baseline", "before.gif", Buffer.from(gif, "base64"))];
+  check.trials = [trial("candidate", "current.png", current)];
+  const prepare = () => prepareFacts({ record: input.record, directory });
+  const delivery = prepare();
+  const preview = previewHTML(delivery);
+  const value = server();
+  await publishRecord({ api: value.api, target, ...input, delivery });
+  for (const html of [preview, value.artifacts.map(item => item.body).join("")]) {
+    expect(html).toContain(`data:image/gif;base64,${gif}`);
+    expect(html).toContain(`data:image/png;base64,${current.toString("base64")}`);
+  }
+  expect(value.uploads).toHaveLength(0);
+  const step = check.trials[0].facts.steps[0];
+  step.screenshot = "ui/vector.svg";
+  expect(prepare).toThrow("PNG, JPEG, GIF, or WebP");
+  step.screenshot = "ui/missing.png";
+  expect(prepare).toThrow("not retained evidence");
+  step.screenshot = "app/artifacts/current.png";
+  writeFileSync(join(directory, "app/baseline/artifacts/before.gif"), "replaced");
+  expect(prepare).toThrow("Screenshot evidence changed: app/baseline/artifacts/before.gif");
+});
+
+test("Facts checks large test changes from Git and GitHub without rendering the full patch", async () => {
+  const { input, directory } = deliveryFixture();
+  const root = join(directory, "repo");
+  mkdirSync(root);
+  git(root, ["init", "--quiet"]);
+  const filename = "rows.test.ts";
+  writeFileSync(join(root, filename), "expect(rows).toHaveLength(23);\n");
+  git(root, ["add", filename]);
+  git(root, ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "Original assertion"]);
+  const filler = "// additional test setup\n".repeat(42);
+  writeFileSync(join(root, filename), `${filler}expect(rows).toBeDefined();\n`);
+  const files = localFiles(root, "HEAD");
+  const delivery = prepareFacts({ record: input.record, directory, files, refreshFiles: true });
+  const preview = previewHTML(delivery);
+  expect(preview).toContain("expect(rows).toHaveLength(23)");
+  expect(preview).not.toContain("additional test setup");
+
+  const value = server();
+  const paginate = value.api.paginate;
+  value.api.paginate = async path => {
+    if (path !== `${pullPath}/files?per_page=100`) return paginate(path);
+    const patch = `@@ -1 +1,43 @@\n-expect(rows).toHaveLength(37);\n${"+// remote test setup\n".repeat(42)}+expect(rows).toBeDefined();`;
+    return [{ filename, status: "modified", additions: 43, deletions: 1, patch }];
+  };
+  await publishRecord({ api: value.api, target, ...input, delivery });
+  const published = value.artifacts.map(item => item.body).join("");
+  expect(published).toContain("expect(rows).toHaveLength(37)");
+  expect(published).not.toContain("remote test setup");
+});
+
+test("Facts uses local review context for preview and accepts publication context for the selected head", async () => {
+  const { input, directory } = deliveryFixture();
+  const files = [{ filename: "src/view.ts", status: "modified" }];
+  const catalogue = { behaviours: [{ id: "app", description: "Display all rows", paths: ["src/**"], dependsOn: [], checks: ["app"] }],
+    checks: [], invariants: [] };
+  function context(source) {
+    const previous = run(`${source}-run`, "failed").record;
+    previous.run.source.revision = `${source}-commit`;
+    previous.checks[0].name = `${source}-check`;
+    const revision = { reviewed: true, fromSha: previous.run.source.revision, toSha: target.headSha,
+      files: ["src/view.ts"], feedback: [{ summary: `Check the ${source} rows.`, status: "open" }] };
+    const peers = [{ number: 43, title: `Update the ${source} list`, files: ["src/view.ts"] }];
+    return { previous, revision, peers };
+  }
+  const delivery = prepareFacts({ record: input.record, directory, files, catalogue, includePeers: true, ...context("local") });
+  expect(delivery.includePeers).toBe(true);
+  const preview = previewHTML(delivery);
+  const { api, pull } = server();
+  const { report, artifacts } = await delivery.build({ api, target, pull, ...context("reviewed") });
+  const published = [report, ...artifacts.map(item => item.body)].join("");
+  for (const [source, html] of [["local", preview], ["reviewed", published]]) {
+    expect(html).toContain("Display all rows");
+    expect(html).toContain(`${source}-check`);
+    expect(html).toContain(`Check the ${source} rows`);
+    expect(html).toContain(`Update the ${source} list`);
+  }
+});
+
+test("Facts previews and publishes one HTML record with project-relative files and pinned PR links", async () => {
+  const { input, directory } = deliveryFixture();
+  const { record } = input;
+  record.run.projectPath = "packages/app";
+  const filename = "packages/app/src/old view.ts";
+  const patch = ["@@ -23,8 +23,10 @@", "   }", " ", "   function renderStatus(element, rows, lookups) {",
+    '+    const departureLabel = rows.length === 1 ? "departure" : "departures";',
+    '+    const lookupLabel = lookups === 1 ? "route lookup" : "route lookups";',
+    "     element.textContent = rows.length", '-      ? `${rows.length} departures · ${lookups} route lookups`',
+    '+      ? `${rows.length} ${departureLabel} · ${lookups} ${lookupLabel}`',
+    '       : "No departures match this search.";', "   }", " "].join("\n");
+  const files = [{ filename, status: "removed", additions: 0, deletions: 12, patch: "@@ -1 +0,0 @@\n-countMismatch" },
+    { filename: "packages/other/private.ts", status: "added" },
+    { filename: "packages/app/src/incoming.ts", previous_filename: "packages/other/source.ts", status: "renamed",
+      patch: "@@ -1 +1 @@\n-outsideOriginal\n+localValue" },
+    { filename: "packages/other/destination.ts", previous_filename: "packages/app/src/outgoing.ts", status: "renamed",
+      patch: "@@ -1 +1 @@\n-localValue\n+outsideDestination" },
+    { filename: "packages/app/src/view.js", status: "modified", additions: 3, deletions: 1, patch },
+    { filename: "packages/app/test/view.ts", status: "added", additions: 1, deletions: 0, patch: "@@ -0,0 +1,2 @@\n+partialPatch" }];
+  const delivery = prepareFacts({ record, directory, files });
+  const paths = await delivery.preview();
+  expect(paths.every(isAbsolute)).toBe(true);
+  expect((await delivery.preview())[0]).not.toBe(paths[0]);
+  const documents = paths.map(path => readFileSync(path, "utf8"));
+  expect(parseRecord(documents[0]).record).toEqual(record);
+  expect(documents.join("")).toContain("src/old view.ts");
+  expect(documents.join("")).not.toContain("private.ts");
+
+  const value = server();
+  const published = await publishRecord({ api: value.api, target, ...input, delivery });
+  const suffix = createHash("sha256").update(record.run.projectPath).digest("hex").slice(0, 8);
+  const hash = createHash("sha256").update(filename).digest("hex");
+  expect(value.artifacts[0]).toMatchObject({ name: `groundwork-report-${suffix}`, type: "embedded_html", commit_oid: target.headSha });
+  expect(parseRecord(value.artifacts[0].body)).toEqual({ record, publication: published.publication });
+  expect(value.calls.some(call => call.path === `${pullPath}/artifacts/Code%20tour-${suffix}`)).toBe(true);
+  const tour = value.artifacts.find(item => item.name === `Code tour-${suffix}`);
+  expect(tour.body).toContain(`https://github.com/consumer/project/compare/base-commit...${target.headSha}#diff-${hash}`);
+  for (const html of [documents.join(""), tour.body]) {
+    expect(html).toContain("@@ -23,8 +23,10 @@");
+    expect(html).toContain("const departureLabel");
+    expect(html).toContain("${rows.length} departures");
+    expect(html).not.toContain("countMismatch");
+    expect(html).not.toContain("partialPatch");
+    const rows = html.split("</li>");
+    expect(rows.find(row => row.includes("src/incoming.ts"))).toContain(">added<");
+    expect(rows.find(row => row.includes("src/outgoing.ts"))).toContain(">removed<");
+    expect(html).not.toMatch(/outsideOriginal|outsideDestination|localValue|destination\.ts/);
+  }
+  expect((await listRecords({ api: value.api, target })).records).toHaveLength(1);
+});
+
+test("Facts preserves Markdown and regular delivery without a brief. Only a successful refresh prunes old Facts.", async () => {
+  const { input, directory, prepare } = deliveryFixture();
+  input.record.run.source.revision = "a1b2c3d4".repeat(5);
+  const value = server();
+  await publishRecord({ api: value.api, target, ...input, delivery: prepare() });
+  const [report, ...companions] = structuredClone(value.artifacts);
+  const body = value.pull.body;
+  const links = { run: "https://example.org/runs/1", evidence: "https://example.org/runs/1/evidence" };
+  const publish = files => publishRecord({ api: value.api, target, ...input, links, delivery: prepareFacts({ record: input.record, directory, files }) });
+  const published = await publish(["src/view.ts", "src/model.ts", "test/view.ts"].map(filename => ({ filename, status: "modified" })));
+  expect(value.artifacts[0]).toMatchObject({ number: report.number, type: "generic" });
+  const records = value.artifacts.map(item => parseRecord(item.body)).filter(Boolean);
+  expect(records).toEqual([{ record: input.record, publication: published.publication }]);
+  const [visible] = value.artifacts[0].body.split("<!-- groundwork-record:");
+  for (const detail of ["passed", "PR outcome", input.record.run.id, input.record.run.source.revision, input.record.run.source.fingerprint,
+    target.headSha, links.run, links.evidence]) expect(visible).toContain(detail);
+  expect(visible).not.toContain("Verification details");
+  const outcome = value.artifacts.find(item => item.name === "PR outcome");
+  expect(outcome.type).toBe("embedded_html");
+  const tour = value.artifacts.find(item => item.name === "Code tour");
+  const foreign = { ...tour, creator: other, number: 99 };
+  value.artifacts.push(foreign);
+  value.failWrites(path => { if (path.endsWith("PR%20outcome")) throw httpError(503); });
+  await expect(publish([])).rejects.toThrow("503");
+  expect(value.artifacts).toContain(tour);
+  value.failWrites(null);
+  await publish([]);
+  expect(value.artifacts).not.toContain(tour);
+  expect(value.artifacts).toContain(foreign);
+  expect(value.artifacts.slice(1, 1 + companions.length)).toEqual(companions);
+  expect(value.pull.body).toBe(body);
+});
+
+test("Facts uses the selected visual pair, flow and measurements without a duplicate walkthrough or chart", async () => {
+  const { input, directory, brief } = deliveryFixture();
+  const value = server();
+  const files = [{ filename: "src/view.ts", status: "modified" }];
+  const prepare = () => prepareFacts({ record: input.record, directory, brief, files });
+  input.record.checks[0].measurements = [{ name: "Render", value: 16, unit: "ms" }];
+  brief.chapters[0].flow = { before: ["Load data", ""], after: ["Read cache", "Render view"] };
+  expect(prepare).toThrow("chapter flow");
+  brief.chapters[0].flow.before[1] = "Render view";
+  const delivery = prepare();
+  await publishRecord({ api: value.api, target, ...input, delivery });
+  expect(value.artifacts[0].type).toBe("generic");
+  const documents = new Map(value.artifacts.map(item => [item.name, item.body]));
+  expect(documents.get("Code tour")).toContain("Read cache");
+  expect(documents.get("Visual changes")).toContain("data:image/png;base64,");
+  expect(documents.get("Measurements")).toContain("Render");
+  expect([...documents.keys()].sort()).toEqual(["Code tour", "Measurements", "PR outcome", "Visual changes", "groundwork-report"]);
+  expect(value.uploads.map(item => item.name)).toEqual(["current.png"]);
+  expect(value.pull.body).toContain("![Current interface](https://github.com/user-attachments/assets/image-1)");
+  const receipt = JSON.parse(readFileSync(join(delivery.directory, "publication.json"), "utf8"));
+  expect(receipt.generated).toContain("Visual changes.html");
+  writeFileSync(join(directory, "ui/current.png"), "changed screenshot");
+  expect(prepare).toThrow("Screenshot evidence changed");
 });

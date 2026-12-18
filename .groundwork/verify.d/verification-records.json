@@ -1,28 +1,46 @@
 {
   "behaviours": {
     "verification-records": {
-      "description": "Keep local records, create or update source-bound PR deliveries, and read retained artifact history",
+      "description": "Keep verification records and session traces. Compare behaviour, test proof, impact, and review history in Groundwork Facts. Deliver PR artifacts.",
       "paths": [
         "lib/report.mjs",
         "lib/pr-delivery.mjs",
+        "lib/facts*.mjs",
+        "lib/mutations.mjs",
+        "lib/model.mjs",
+        "lib/runner.mjs",
+        "lib/tool-trace.mjs",
+        "lib/trace-install.mjs",
+        "lib/templates/opencode-trace.js",
         "lib/artifact-views.mjs",
         "lib/pr-records.mjs",
         "lib/github.mjs",
         "skills/verify-work/verify.mjs",
+        "skills/verify-work/SKILL.md",
+        "skills/verify-work/references/verification.md",
+        "skills/implement/SKILL.md",
         "skills/deliver-pr/**",
+        "skills/groundwork-facts/**",
+        "pr-verification/prompts/**",
         "pr-verification/scripts/verify.mjs",
         "pr-verification/scripts/report.mjs",
+        "pr-verification/scripts/agent-trace.mjs",
         ".github/workflows/verify.yml",
         "test/report.test.mjs",
         "test/pr-records.test.mjs",
         "test/artifact-views.test.mjs",
+        "test/facts*.test.mjs",
+        "test/mutations.test.mjs",
+        "test/tool-trace.test.mjs",
+        "test/trace-install.test.mjs",
         "test/verify.test.mjs",
         "test/package.test.mjs",
         "pr-verification/test/verification.test.mjs"
       ],
-      "entry": "groundwork verify / groundwork create pr --run <id> --delivery <file> / groundwork publish pr --run <id> [--delivery <file>] / groundwork view pr",
+      "entry": "groundwork trace status / groundwork trace install|uninstall <current|opencode|claude|codex|copilot> / groundwork trace list / groundwork trace clear <trace-id> / groundwork verify [--base <ref>] [--trace current|<trace-id>|none] / groundwork mutate <spec.json> / groundwork facts --run <id> [--since <prior-run-id>] [--base <ref>] [--delivery <file>] / groundwork create pr --run <id> --delivery <file> [--facts [--peers]] [--base branch] [--draft] / groundwork publish pr [number-or-url] --run <id> [--facts [--peers]] [--delivery <file>] / groundwork view pr [number-or-url]",
       "guide": ".groundwork/guides/verification-records.md#verification-records",
       "dependsOn": [
+        "catalogue",
         "coverage",
         "drivers"
       ]

@@ -6,15 +6,16 @@ The workflow runs and reports in the **repository that imports it**. It supports
 
 ## Create or deliver a PR
 
-Use the bundled [deliver-pr skill](../skills/deliver-pr/SKILL.md) for PR creation and delivery. The agent captures and inspects evidence, then writes a [version-1 delivery brief](../skills/deliver-pr/references/delivery.md). Groundwork creates or reuses the pushed branch's PR, generates its description, and publishes official artifacts.
+Use the bundled [deliver-pr skill](../skills/deliver-pr/SKILL.md). The agent selects [review evidence](../skills/groundwork-facts/references/review-evidence.md) and inspects the saved run. For creation or an authorized description update, it writes a [version-1 delivery brief](../skills/deliver-pr/references/delivery.md). Preserve human intent in `intent`, sourced decisions in `milestones`, and output requirement IDs in `metrics[].requires`.
 
 ```text
-groundwork create pr --run <id> --delivery <file> [--base branch] [--draft]
-groundwork publish pr [number-or-url] --run <id> --delivery <file>
+groundwork facts --run <id> [--since <prior-run-id>] [--base <ref> --delivery <file>]
+groundwork create pr --run <id> --delivery <file> --facts [--peers] [--base branch] [--draft]
+groundwork publish pr [number-or-url] --run <id> --facts [--peers] [--delivery <file>]
 groundwork view pr [number-or-url]
 ```
 
-Publish with the invocation's own explicit run ID. Omit the PR reference to use the current branch. The delivery contains:
+Preview offline before publication. `--since` compares local runs only. For review history, confirm the reviewed commit and its matching evidence. Publish once with the invocation's own explicit run ID. Omit the PR reference to use the current branch. Omit `--delivery` on updates to preserve the body. For standard delivery with a brief, omit `--facts` and `--peers`. Standard delivery contains:
 
 - One canonical HTML or Markdown verification report.
 - A Markdown code walkthrough with concise chapters, visible base/head commits, pinned changed-file comparison links, and relevant current screenshots.
@@ -23,7 +24,7 @@ Publish with the invocation's own explicit run ID. Omit the PR reference to use 
 
 Select screenshots explicitly from the run's retained, hash-validated evidence. Identify baseline and viewport provenance in captions/alt text. Use the best current after image early in the short PR description and link the full visual artifact. Use optional metric selectors to omit unrelated data or pair retained before/after scalars; `[]` omits charts. The run supplies all measurements and context. Write human-facing text in Simplified Technical English (STE). Keep chapters focused on the code changes. Do not copy the full verification report into the description or invent a performance chart from command runtime.
 
-Groundwork replaces stable artifacts within the authenticated publisher and project scope. Omitted `reportFormat` inherits the existing managed type; a first report defaults to Markdown. An explicit incompatible format fails before uploads or deletion. A new PR uses the brief title and a marked initial description. Updates preserve the existing title and text outside the managed section. Full brief updates prune explicitly omitted owned slots only after the requested artifacts and description succeed. Stable updates preserve API version history and local run history. The agent must read back the description and artifacts, inspect rendered evidence, and compare replacement numbers with previous receipts. Generated documents and publication receipts stay in the external run store. The delivery commands do not silently commit, push, or rerun checks.
+Groundwork replaces stable artifacts within the authenticated publisher and project scope. Omitted `reportFormat` inherits the existing managed type. A new report defaults to Markdown, or HTML with Facts. An explicit incompatible format fails before uploads or deletion. A new PR uses the brief title and a marked initial description. Updates preserve the existing title and text outside the managed section. Full brief updates prune explicitly omitted owned slots only after the requested artifacts and description succeed. Stable updates preserve API version history and local run history. The agent must read back the description and artifacts, inspect rendered evidence, and compare replacement numbers with previous receipts. Generated documents and publication receipts stay in the external run store. The delivery commands do not silently commit, push, or rerun checks.
 
 ## Share a verification record
 
@@ -86,7 +87,9 @@ GitHub supports sharing this private personal repository's workflow with other p
 
 - **`checks`** — shell commands overriding ordinary change-based selection. Required, plan-bound and active invariant checks remain included; unrelated path matches do not add checks. A failed command stops this block and remains a failure in the final result. When omitted, the workflow selects changed areas from the merged `.groundwork/verify.d/*.json` catalogue. Older metadata is converted automatically before configuration and source capture.
 - **`plan`** — optional project-relative JSON plan. Otherwise the agent prepares a plan from the PR, project guidance and available checks. Plan bindings schedule their checks and behaviour checks. A requirement can set `review: true` to require an evidence-backed `kind: "review"` observation explicitly covering its ID; already-valid review evidence can satisfy it without another agent pass.
-- **`delivery`** — optional project-relative JSON delivery brief, available when verification finishes. Only this explicit input authorizes rich delivery; a brief found in the archive does not. The runner stages a copy with the evidence. A staging failure fails requested delivery separately from the verification verdict. The reporting job downloads the exact uploaded verification artifact ID, including on report-job retries, and uses Groundwork's shared delivery path. Image paths are relative to that run's evidence directory. Requested delivery remains incomplete when its brief or required evidence is unavailable.
+- **`facts`** — defaults to `false`. Set `facts: true` under `jobs.verify.with` to publish [Groundwork Facts](../skills/groundwork-facts/SKILL.md) on the PR. The reporting job must download the matching run. Missing or altered evidence blocks Facts publication. Use `facts` alone to keep the PR body intact.
+- **`facts-peers`** — defaults to `false`. Set `facts-peers: true` with `facts: true` to compare files with a sample of other open PRs. The CLI equivalent is `--facts --peers`. Overlap alone cannot establish a conflict or a successful merge.
+- **`delivery`** — optional project-relative [version-1 JSON brief](../skills/deliver-pr/references/delivery.md), available when verification finishes. Only this input authorizes a PR description update, with or without Facts. The runner stages a copy with the evidence. A staging failure fails requested delivery separately from the verification verdict. The reporting job downloads the exact uploaded verification artifact ID, including on report-job retries, and uses Groundwork's shared delivery path. Image paths are relative to that run's evidence directory. Requested delivery remains incomplete when its brief or required evidence is unavailable.
 - **`compare-base`** — opt into running source-aware, comparison-enabled drivers against the PR base. Defaults to `false`.
 - **`setup`** — optional commands to install dependencies and prepare the project.
 - **`artifacts`** — optional newline-separated files or directories relative to the project directory. Paths are copied into the evidence bundle; glob patterns are not used.
@@ -114,7 +117,9 @@ The result is **passed**, **failed**, or **inconclusive**. Failed configured che
 
 The verification artifact or fallback comment includes the PR commit and tested checkout, requirement coverage, setup/check results, behaviour observations, comparison and trial summaries, verification context, and gaps. A **Download evidence** link appears when an archive is available. Archive availability alone does not determine verification status; the assertions, observations, source match, and coverage do.
 
-When uploaded, the archive contains `plan.json`, `result.json`, stage logs, retained driver evidence, any agent report/transcripts and captured evidence under `agent/`, and declared project artifacts under `project/`. A skipped agent phase is recorded without requiring an agent report. Screenshots, recordings, traces and HTML reports are downloadable through that link. Retention follows the importing repository's artifact settings.
+With Facts enabled, an existing Markdown `groundwork-report` keeps its type and shows a short provenance record. The separate **PR outcome** HTML overview avoids repeating the proof in Markdown. Check the assessment against the original plan, observed results, and any changed rules. Show the exact source tested. Keep failed checks, missing evidence, and publication errors separate. Use public fixture data. Never write secrets to logs or evidence.
+
+The archive includes `plan.json`, `result.json`, stage logs, retained driver evidence, any agent report, captured evidence under `agent/`, and declared artifacts under `project/`. With Facts enabled, `agent-trace.json` and phase logs record the fixed tool category, phase, duration when available, and completion status. The workflow omits raw Copilot output and session exports in this mode. Standard logging and session exports remain unchanged when Facts is off. A skipped agent phase needs no agent report. Retention follows the importing repository's artifact settings.
 
 The workflow uses the importing project's existing tests and application-control tools, along with project verification guidance when available. Its planning and verification agents produce evidence for the frozen requirements. Full delivery uses the separate brief through the optional `delivery` input or local Groundwork commands above. The reporting job retains generated delivery documents and publication receipts in a separate Actions artifact. The verification agent does not rewrite the PR or turn its own report into proof.
 
