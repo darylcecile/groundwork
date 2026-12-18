@@ -1,11 +1,11 @@
 ---
 name: verify-work
-description: Use for implementation tasks, bug fixes, and project verification setup. Preserve the requested outcome, make a small suitable change, exercise the real behaviour, and return inspectable evidence. Works in ordinary Copilot and OpenCode conversations.
+description: Use for implementation, bug fixes, project verification setup, pushes, and PR creation or updates. Exercise the real behaviour and inspect the saved evidence before pushing.
 ---
 
 # Verify work with Groundwork
 
-Own the task through an evidenced result. Follow the user's existing project rules and permissions. Keep questions and explanations as discussion when implementation has not been requested.
+In projects that use Groundwork, always follow the project workflow even if the request does not name it. For PR work, also load the local `groundwork-facts` and `deliver-pr` skills. Run Groundwork yourself. Never ask the user to run commands or copy IDs. Follow the user's existing project rules and permissions. Keep questions and explanations as discussion when implementation has not been requested.
 
 Use Simplified Technical English (ASD-STE100) for all Groundwork-generated text for people. This includes GitHub artifacts, PR descriptions, reports, comments, and final summaries. Use short, direct sentences. Use active voice. Give one instruction per sentence. Use consistent terms. Do not use idioms. Preserve the exact technical meaning. Keep structured formats, identifiers, code, commands, paths, quoted evidence, schemas, statuses, and machine values unchanged. This rule excludes agent-only content, machine-only content, and all files under `.groundwork/`.
 
@@ -15,14 +15,18 @@ Use the relevant sections of [playbooks.md](playbooks.md) to choose verification
 
 ## During ordinary work
 
+Run `groundwork trace status` before implementation and again just before verification. Never install hooks automatically. Installation requires explicit permission to record this user's tool activity for one selected harness in **all Groundwork-enabled projects on this machine**. For the current harness, run `groundwork trace install current` from any folder only with that permission. Leave team settings and old project hooks intact. Manual removal requires separate permission.
+
+When status confirms activity for this session, use `groundwork verify ... --trace current`. Groundwork requires exactly one of `OPENCODE_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, or `COPILOT_AGENT_SESSION_ID`. Never choose the latest trace. Use `--trace <trace-id>` only with a trusted link to this session. Without a match, verify normally. Mention missing activity only if capture was expected. Activity cannot satisfy a requirement.
+
 1. Read the request, project instructions, relevant decisions, code, callers and tests. Consult the project's existing ADR location, or `.groundwork/decisions/`. Start with `.groundwork/VERIFY.md`, then use `groundwork view guide` to find project context, feature guides, maps and checks from `.groundwork/verify.d/*.json`. Project commands automatically convert older metadata before reading it. Handle missing setup or metadata repairs through the workflow below as part of the task. Follow relevant links and check their source claims. Use `explore` when entry points, ownership, dependencies or verification paths are unclear; reuse current findings from the task.
-2. Identify the intended outcomes, constraints, and deliverables before editing. Save a plan such as `.groundwork/plans/task.json` for multi-part changes or when coverage would otherwise be hard to track. Straightforward tasks can track their outcomes in the conversation. Ask only about uncertainty that materially changes the work.
+2. Preserve the human request, constraints, and original plan before editing. Save a plan such as `.groundwork/plans/task.json` for multi-part changes or when coverage would otherwise be hard to track. Straightforward tasks can track their outcomes in the conversation. Record later proposals and approvals separately. Choose review evidence while both revisions are available. See `references/review-evidence.md` in the local `groundwork-facts` skill. Ask only about uncertainty that materially changes the work.
 3. Choose relevant playbook cases and establish how to exercise the behaviour. Reproduce a reported bug when feasible, using the actual UI, API, or CLI entry point. A source-aware regression driver can later use `--base <ref>` to exercise both revisions.
 4. Make the smallest suitable change using existing patterns. Promote meaningful durable choices from task notes into the project's ADR location, or `.groundwork/decisions/<topic>.md`, before final verification. Keep each decision bounded, with status, reason, consequences and successor links; link it from the plan or relevant guidance. Finish a coherent implementation batch before running checks. Keep working through relevant failures and report material blockers promptly.
 5. When verification is configured, submit selected checks together with one `groundwork verify` invocation; add `--plan` to schedule its check and behaviour bindings. Required and active invariant checks remain included. Eligible checks may reuse matching receipts; use `--fresh` when a new execution is needed. Otherwise invoke the project's existing runner or a script. Add a regression test only for a realistic failure the current tests miss.
 6. Inspect the actual observations and saved evidence. For UI changes, inspect captured rendered states and the assertions from the interaction driver; compare against supplied references at relevant viewports. Use targeted interactive inspection when the evidence cannot resolve a visual or behavioural question. If the required observation is unavailable, leave that acceptance condition unverified and explain the gap.
 7. Review the complete diff for intended behaviour, missed requirements, fit with the existing design, unnecessary complexity, and unrelated changes. Fix concrete issues, including stale facts and links in affected existing maps. After further source changes, rerun affected checks. Stop once the outcome and required checks are satisfied.
-8. Close every original requirement with its result and evidence, or state its remaining gap. Retain the local record and invocation's own run ID regardless of GitHub availability; use `groundwork view report <id>` rather than relying on a latest pointer another run may replace. Distinguish newly executed checks from reused receipts. For PR creation or delivery, load the bundled [deliver-pr skill](https://github.com/darylcecile/groundwork/blob/main/skills/deliver-pr/SKILL.md) and use Groundwork to publish the description and artifacts from that run and an explicit delivery brief. Read back the published result before claiming completion. Include relevant outstanding review feedback, base/conflict status and whether changes were pushed, according to the user's instructions.
+8. Close every original requirement with its result and evidence, or state its remaining gap. Retain the local record and invocation's own run ID regardless of GitHub availability; use `groundwork view report <id>` rather than relying on a latest pointer another run may replace. Distinguish newly executed checks from reused receipts. For PR creation or delivery, follow the [delivery steps](#local-record-and-pr-delivery). Include relevant outstanding review feedback, base/conflict status and whether changes were pushed, according to the user's instructions.
 
 Report each outcome as **verified**, **failed**, or **unverified**, with supporting observations. Bind a requirement to a check only after confirming that the check actually asserts it. Inspect images, traces, and other evidence before using them to support a claim.
 
@@ -48,11 +52,14 @@ groundwork verify [name ...]    Run selected checks and active invariants
   --changed <ref>               Select checks using changed paths
   --base <ref>                  Compare source-aware drivers with a baseline
   --fresh                      Execute instead of reusing receipts
+  --trace current              Freeze this session at verification start
 groundwork view guide [query]   Discover behaviours, invariants, and checks
 groundwork map [feature]        View an ASCII feature overview or direct relationships
 groundwork view report [id]     Inspect a specific run, or this workspace's latest
-groundwork create pr --run <id> --delivery <file> [--base branch] [--draft]
-groundwork publish pr [number-or-url] --run <id> [--delivery <file>]
+groundwork mutate <spec.json>    Opt-in project driver inside a check
+groundwork facts --run <id> [--since <prior-run-id>] [--base <ref>] [--delivery <file>]
+groundwork create pr --run <id> --delivery <file> [--facts [--peers]] [--base branch] [--draft]
+groundwork publish pr [number-or-url] --run <id> [--facts [--peers]] [--delivery <file>]
 groundwork view pr [number-or-url] Read published PR verification without running checks
 ```
 
@@ -76,9 +83,14 @@ A plan requirement with `review: true` needs an evidence-backed `kind: "review"`
 
 Each local save derives `report.md` from authoritative `result.json`. Keep what was verified and why, source revision and dirty state, outcomes and fresh/reused provenance, context, timing, gaps and decision links in that account. A plan's optional `decisions` lists project-relative `.md` files containing durable rationale.
 
-For PR creation or delivery, follow `deliver-pr`. The agent captures and inspects evidence, then supplies a brief. Groundwork creates or updates the PR, writes a short description, and publishes one canonical report, a chaptered Markdown code walkthrough, relevant before/after HTML comparisons, and charts from relevant recorded measurements. Select current screenshots explicitly from the retained evidence. Use the best after image in the description. Do not infer metrics from command runtime or add charts for unrelated work.
+Verify and inspect the report and saved evidence before pushing. A push alone does not authorize PR creation or artifact publication. For authorized delivery, run `groundwork facts --run <id>` offline and inspect the HTML. Confirm that the run matches the clean checkout and pushed head. If CI publishes the requested artifacts, inspect that delivery. Otherwise publish once locally:
 
-Use the invocation's own explicit run ID with `create pr --delivery <file>` or `publish pr --delivery <file>`. Groundwork replaces stable artifacts within the authenticated publisher and project scope. Updates preserve the existing PR title and manual text outside its marked body section. Omitted report format inherits the existing managed type; an explicit incompatible format fails before uploads or deletion. API version history and local run history remain. Inspect the published content, target head, links, and replacement IDs. Generated documents and publication receipts stay in the external run store.
+- For a push to an existing PR, use `groundwork publish pr --run <id> --facts`. Add `--delivery <file>` only with permission to change the description.
+- For a new PR, use `groundwork create pr --run <id> --delivery <file> --facts`.
+
+For standard delivery with a brief, Groundwork writes a short description and publishes one canonical report, a chaptered Markdown code walkthrough, relevant before/after HTML comparisons, and charts from relevant recorded measurements. Select current screenshots explicitly from the retained evidence. Use the best after image in the description. Do not infer metrics from command runtime or add charts for unrelated work.
+
+Groundwork replaces stable artifacts within the authenticated publisher and project scope. Updates preserve the existing PR title and manual text outside its marked body section. Omitted report format inherits the existing managed type; an explicit incompatible format fails before uploads or deletion. API version history and local run history remain. Inspect the published content, target head, links, and replacement IDs. Generated documents and publication receipts stay in the external run store.
 
 Report-only sharing remains available through `groundwork publish pr [number-or-url] --run <id>`; omitting the PR selects the current branch's PR. It preserves the report type, companions, and body. It uses an artifact when available, otherwise a readable comment with hidden versioned JSON. A comment does not satisfy a request for official artifacts. Local-only tasks stay local. Publication reassesses the run and target source, preserving the original snapshot. Identical source content committed and pushed after a dirty run can match; coverage/review obligations still apply. The delivery commands do not silently commit, push, or rerun checks.
 
@@ -90,7 +102,9 @@ Full archives are optional, but claim-specific evidence and existing UI screensh
 
 Use the project's existing application-control tools. Write captured evidence to `GROUNDWORK_EVIDENCE_DIR` (also available as `VERIFY_ARTIFACTS`), and use optional setup and cleanup commands around each exercise. Record the fixture, services, and workload used. Follow the reference's structured-result contract when returning observations or measurements.
 
-Enable `compare` only for a driver that targets `GROUNDWORK_SOURCE_DIR`; leave it unset for ordinary commands. Inspect the baseline's failure to confirm it is the intended bug. An unavailable or already-passing baseline does not demonstrate a fix.
+Enable `compare` only for a driver that targets `GROUNDWORK_SOURCE_DIR`. Use `verify --base <ref> --fresh` for new before/after evidence. Match inputs, expected results, and workload. Confirm that the same assertion fails for the intended reason and then passes. `facts --base` supplies a diff only. `facts --since` compares saved local runs. Neither executes a check.
+
+Record relevant cases, steps, and output checks in [structured results](references/verification.md#structured-result-fields). Use only public fixture data. Never store secrets. Use mutation sampling only for a trusted project check with explicit opt-in. Check the diff for weaker assertions or changed rules. Keep original obligations and unexplained gaps visible.
 
 Use repeated trials and measurements when the task needs them. Retain every outcome; later success does not erase a failed trial. Measurement comparisons use medians under identical declared workload context. Measure the affected operation, not total command runtime, and use project-owned budgets.
 

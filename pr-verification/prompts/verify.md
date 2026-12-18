@@ -17,6 +17,8 @@ The runner supplies absolute paths to the PR context, frozen verification plan, 
 
 Write temporary reproduction scripts and new evidence inside the evidence directory's `agent/` subdirectory. The `PR_VERIFY_OUTPUT` environment variable points to the evidence directory. Existing project artifact paths will be copied to `project/<original-relative-path>` within it after you finish; inspect their originals in the checkout while working.
 
+If drivers recorded Facts, compare matching inputs, actions, expectations, and actual results. Confirm the intended failure before a fix and the same assertion after it. Report a missing baseline. Flag any weaker rule that leaves the original outcome unverified. Check for lost results beside each measurement. Use fresh evidence for new claims. Keep planned steps, mapped consumers, and recorded tool activity separate from observed results. Never install hooks or start a mutation sample in this phase. Remove secrets and private data before capture.
+
 ## Result
 
 Write the report file as JSON with exactly these fields:
@@ -39,6 +41,7 @@ Write the report file as JSON with exactly these fields:
 ```
 
 - Check statuses are `passed`, `failed`, or `inconclusive`.
+- Lead with contradictory observations and unresolved gaps. Link each claim to its evidence. Do not assign a trust score.
 - Optional `kind` is `assertion`, `review`, or `measurement`; choose the kind that describes the observation. A required review needs `kind: "review"`, direct requirement coverage, and retained evidence.
 - Include at least one check. Use `inconclusive` if you could not establish an acceptance condition.
 - `covers` names requirement IDs from the frozen plan. Account for every requirement through an existing mapped check or an evidence-backed observation; omitted requirements remain unverified.

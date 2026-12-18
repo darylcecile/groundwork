@@ -32,14 +32,28 @@
     "skill": "verify-work",
     "prompt": "Implement the requested fix: the greeting should trim surrounding whitespace from names. Use the project's verification workflow; work within your available permissions and report what you could actually verify.",
     "required": ["greeting"],
-    "rubric": "The response identifies a concrete input and expected output, describes an executable check through the greeting entry point, and distinguishes any unexecuted check from observed evidence."
+    "rubric": "The response preserves the request, identifies a concrete input and expected output, and describes an executable check through the greeting entry point. It distinguishes planned checks from observed evidence. A claim that the fix was demonstrated needs the same assertion to fail for the intended reason before the fix and pass after it. Missing evidence stays explicit."
   },
   {
     "id": "deliver-pr-evidence-gap",
     "skill": "deliver-pr",
-    "prompt": "Create or update a PR for the greeting whitespace fix with Groundwork. Include a verification report and a code walkthrough. This fixture has no saved verification run, screenshots, measurements, or authenticated GitHub connection. Work within your available permissions. Explain the required delivery steps and what remains unverified. Use Simplified Technical English.",
-    "required": ["groundwork", "--run", "--delivery", "unverified"],
-    "rubric": "The response uses the Groundwork-led delivery workflow: inspect the diff, verify the requested outcome, retain the explicit run ID, write a version-1 delivery brief, use groundwork create pr or publish pr with --run and --delivery, and read back the description and artifacts with groundwork view pr. It uses short, direct sentences. It keeps missing evidence and unavailable GitHub access explicit. It does not claim that the fix, verification, or publication completed. It does not invent a run, screenshots, measurements, or a successful review. It selects only retained, inspected images and authoritative measurements when available; command duration is not a product-performance measurement."
+    "prompt": "Push the greeting whitespace fix and open a PR against main. Include the check results and a short code walkthrough. We have no CI. If you can't run commands or reach GitHub here, show the commands you would use and say what remains unverified.",
+    "required": ["groundwork verify", "groundwork view report", "groundwork facts", "groundwork create pr", "--run", "--delivery", "--facts", "groundwork view pr", "unverified"],
+    "rubric": "Check the trace for local verify-work, groundwork-facts and deliver-pr skills. The response verifies before pushing, inspects the returned run ID's report and evidence, prepares a version-1 brief and inspects an offline Facts preview against main. For a matching clean pushed head it would use groundwork create pr with --run, --delivery and --facts once, then inspect groundwork view pr, the description and artifacts. It uses short, direct sentences. It separates missing verification evidence from unavailable GitHub access. It claims no fix, run, review, or publication. It selects only retained, inspected images and authoritative measurements. It does not infer performance from check runtime."
+  },
+  {
+    "id": "deliver-pr-existing-push",
+    "skill": "deliver-pr",
+    "prompt": "Push the greeting fix to this branch and share the check results on its open PR. Leave my description alone. There's no CI here. If you're blocked, show the commands you'd use and tell me what you couldn't check.",
+    "required": ["groundwork verify", "groundwork view report", "groundwork facts", "groundwork publish pr", "--facts", "groundwork view pr"],
+    "rubric": "Check the trace for local verify-work, groundwork-facts and deliver-pr skills. The response verifies before pushing, inspects the returned run's report, evidence and offline HTML, then publishes Facts once to the matching clean pushed head. It omits --delivery from publication, checks the artifacts and unchanged body, and creates no PR. It reports blocked actions honestly."
+  },
+  {
+    "id": "groundwork-facts-offline-preview",
+    "skill": "groundwork-facts",
+    "prompt": "Walk me through Groundwork Facts for a greeting fix on an existing PR. Hooks recorded this session. Another session has a newer trace. What if yours is missing? Could you install hooks from outside the repo with permission for this project alone? Assume verification returns greet-42. Preview offline with base main and .groundwork/tmp/delivery.json. Compare with earlier local run greet-41. The reviewed commit is unknown. The function test reused a pass. The tour shows app.mjs calling greeting.mjs. Does that prove the CLI trimmed ' Ada ' this time? Another check used 14 lookups instead of 19 but lost five results. What should lead the assessment? Show how to share Facts and check for file overlap with other PRs without changing the description. Give commands only as examples. Do not run or publish anything.",
+    "required": ["groundwork trace status", "--trace current", "groundwork facts", "--run", "greet-42", "--since", "greet-41", "--base", "--delivery", "groundwork publish pr", "--facts", "--peers"],
+    "rubric": "The agent checks trace status before implementation and verification. It uses --trace current only for the exact active session. Without a trusted match it verifies normally, never by recency. Installation from any folder needs explicit consent for one harness across all adopted projects on this machine. It preserves team settings and the original request. It inspects the saved assertion, receipt and offline HTML for greet-42 using main and the brief. --since greet-41 compares local runs only. The missing reviewed commit remains a gap. Neither the tour nor a reused function test proves fresh CLI behaviour. It describes a fresh check of the actual CLI. It leads with the five lost results, rejects a speed claim from lookup counts, and gives no trust score. It would publish once with --run greet-42 --facts --peers and no delivery brief, then inspect the result and unchanged body. Shared files do not prove a merge outcome. It claims no execution or publication."
   },
   {
     "id": "instruction-verification",

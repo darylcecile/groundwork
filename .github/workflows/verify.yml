@@ -15,6 +15,14 @@ on:
         description: Optional project-relative delivery brief, available after verification
         default: ''
         type: string
+      facts:
+        description: Publish Groundwork Facts and record tool categories, durations, and outcomes
+        default: false
+        type: boolean
+      facts-peers:
+        description: Compare changed files with other open PRs when Facts is enabled
+        default: false
+        type: boolean
       compare-base:
         description: Run comparison-enabled drivers against the PR base as well
         default: false
@@ -81,6 +89,13 @@ jobs:
       - name: Install Copilot CLI
         run: bun add --global --trust @github/copilot@1.0.93
 
+      - name: Make the verifier CLI available to project checks
+        run: |
+          bin=$(mktemp -d "$RUNNER_TEMP/groundwork-bin.XXXXXX")
+          ln -s "$GITHUB_WORKSPACE/verifier/skills/verify-work/verify.mjs" "$bin/groundwork"
+          test -x "$bin/groundwork"
+          echo "$bin" >> "$GITHUB_PATH"
+
       - name: Verify the proposed change
         id: verify
         env:
@@ -90,6 +105,7 @@ jobs:
           PR_VERIFY_CHECKS: ${{ inputs.checks }}
           PR_VERIFY_PLAN: ${{ inputs.plan }}
           PR_VERIFY_DELIVERY: ${{ inputs.delivery }}
+          PR_VERIFY_FACTS: ${{ inputs.facts }}
           PR_VERIFY_COMPARE_BASE: ${{ inputs.compare-base }}
           PR_VERIFY_ARTIFACTS: ${{ inputs.artifacts }}
           PR_VERIFY_OUTPUT: ${{ runner.temp }}/pr-verification
@@ -128,6 +144,7 @@ jobs:
           persist-credentials: false
 
       - name: Download retained results and evidence
+        id: download
         if: ${{ needs.verify.outputs.artifact-id != '' }}
         uses: actions/download-artifact@v8.0.2
         continue-on-error: true
@@ -142,11 +159,15 @@ jobs:
           ARTIFACT_URL: ${{ needs.verify.outputs.artifact-url }}
           VERIFICATION_CONCLUSION: ${{ needs.verify.outputs.verification-outcome || needs.verify.result }}
           EVIDENCE_DIRECTORY: ${{ runner.temp }}/pr-verification
+          EVIDENCE_DOWNLOADED: ${{ steps.download.outcome == 'success' }}
           DELIVERY_REQUESTED: ${{ inputs.delivery != '' }}
+          FACTS_REQUESTED: ${{ inputs.facts }}
+          FACTS_PEERS: ${{ inputs.facts-peers }}
         with:
           script: |
             const { publishComment } = await import(`${process.env.GITHUB_WORKSPACE}/verifier/pr-verification/scripts/report.mjs`);
             const deliveryRequested = process.env.DELIVERY_REQUESTED === 'true';
+            const factsRequested = process.env.FACTS_REQUESTED === 'true';
             const published = await publishComment({
               github,
               maskSecret: core.setSecret,
@@ -154,11 +175,14 @@ jobs:
               raw: process.env.RESULT_JSON,
               artifactUrl: process.env.ARTIFACT_URL,
               conclusion: process.env.VERIFICATION_CONCLUSION,
-              directory: process.env.EVIDENCE_DIRECTORY,
+              directory: factsRequested && process.env.EVIDENCE_DOWNLOADED !== 'true' ? undefined : process.env.EVIDENCE_DIRECTORY,
               deliveryRequested,
+              factsRequested,
+              includePeers: process.env.FACTS_PEERS === 'true',
             });
             if (published.skipped) {
-              const label = deliveryRequested ? 'Requested PR delivery did not complete' : 'Verification publication skipped';
+              let label = deliveryRequested ? 'Requested PR delivery did not complete' : 'Verification publication skipped';
+              if (factsRequested) label = 'Groundwork Facts publication skipped';
               core.warning(`${label}: ${published.skipped}`);
             }
 

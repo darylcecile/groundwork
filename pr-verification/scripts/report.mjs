@@ -4,7 +4,8 @@ import { assess, ensure, inspectObservations, object, readJSON, refreshEvidence,
 import { makeRecord, renderRecord } from "../../lib/report.mjs";
 import { publishRecord } from "../../lib/pr-records.mjs";
 import { octokitAPI } from "../../lib/github.mjs";
-import { prepareDelivery, projectChangedPaths } from "../../lib/pr-delivery.mjs";
+import { prepareDelivery, prepareFacts, projectChangedPaths } from "../../lib/pr-delivery.mjs";
+import { retainedTrace } from "./agent-trace.mjs";
 
 export { ensure, within };
 export const relativePath = safePath;
@@ -31,7 +32,7 @@ export function inspectAgent(path, directory) {
     id: `agent.${index + 1}`, covers: check.covers || [], status: check.status,
     observed: check.observed, evidence: check.evidence, kind: check.kind ?? "assertion",
   })), directory, { producer: "agent", forbidden: ["agent.json", "result.json", "report.md", "context.json", "plan.json",
-    "agent.log", "agent-session.md", "planning.log", "planning-session.md"] });
+    "agent.log", "agent-session.md", "planning.log", "planning-session.md", "agent-trace.json"] });
   return { summary: value.summary,
     checks: value.checks.map((check, index) => ({ ...check, status: inspected.observations[index].status })),
     gaps: [...value.gaps, ...inspected.problems], observations: inspected.observations };
@@ -113,7 +114,16 @@ export function formatComment(result, { artifactUrl, runUrl, conclusion }) {
   links: { run: runUrl, evidence: artifactUrl } });
 }
 
-export async function publishComment({ github, context, raw, artifactUrl = "", conclusion, directory, deliveryRequested = false, maskSecret }) {
+function stagedBrief(directory, result) {
+  if (result.deliveryStaging?.status === "error") throw new Error(result.deliveryStaging.error);
+  ensure(result.deliveryStaging?.status === "staged", "The requested delivery brief was not staged successfully.");
+  const path = join(directory, "delivery-brief.json");
+  ensure(existsSync(path), "The requested delivery brief and retained evidence were not downloaded.");
+  return readJSON(path);
+}
+
+export async function publishComment({ github, context, raw, artifactUrl = "", conclusion, directory,
+  deliveryRequested = false, factsRequested = false, includePeers = false, maskSecret }) {
   const pull = context.payload.pull_request;
   ensure(pull && Number.isInteger(pull.number), "This workflow must be called from a pull_request event.");
   const repository = `${context.repo.owner}/${context.repo.repo}`;
@@ -152,22 +162,26 @@ export async function publishComment({ github, context, raw, artifactUrl = "", c
   }
   const assessment = resultAssessment(result, problems);
   let retained = assessment;
+  let matchingEvidence = false;
   if (retainedResult && result.verification) {
     const refreshed = refreshEvidence(directory, assessment.checks, assessment.observations);
+    matchingEvidence = refreshed.problems.length === 0;
     retained = assess({ ...assessment, ...refreshed, problems: [...assessment.problems, ...refreshed.problems] });
   }
   let delivery;
   let deliveryError;
-  const briefPath = directory && join(directory, "delivery-brief.json");
-  if (deliveryRequested === true) {
+  if (deliveryRequested === true || factsRequested === true) {
     try {
+      if (factsRequested === true) ensure(matchingEvidence, "Groundwork Facts requires the downloaded verification result and matching evidence.");
       ensure(retainedResult, "The requested delivery brief and retained evidence were not downloaded.");
-      if (result.deliveryStaging?.status === "error") throw new Error(result.deliveryStaging.error);
-      ensure(result.deliveryStaging?.status === "staged", "The requested delivery brief was not staged successfully.");
-      ensure(briefPath && existsSync(briefPath), "The requested delivery brief and retained evidence were not downloaded.");
+      const brief = deliveryRequested === true ? stagedBrief(directory, result) : undefined;
       const files = await api.paginate(`/repos/${repository}/pulls/${pull.number}/files?per_page=100`);
-      delivery = prepareDelivery({ brief: readJSON(briefPath), record, directory,
-        changedPaths: projectChangedPaths(files, record.run.projectPath) });
+      if (factsRequested === true) {
+        delivery = prepareFacts({ record, directory, files, brief, catalogue: result.factsCatalogue,
+          includePeers: includePeers === true, trace: retainedTrace(directory, record.run.id) });
+      } else {
+        delivery = prepareDelivery({ brief, record, directory, changedPaths: projectChangedPaths(files, record.run.projectPath) });
+      }
     } catch (error) {
       deliveryError = error;
       if (directory) {
