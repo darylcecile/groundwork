@@ -41,10 +41,15 @@ or human review is still needed. Do not calculate a pass rate from pending
 reviews. Retain all trials, including failures, and compare reviewed per-case
 results rather than a single lucky run.
 
-The suite covers all six skills, a Tuna near-miss and explicit request, and the
+The suite covers all bundled skills, a Tuna near-miss and explicit request, and the
 root and installed global verification instructions. Because the agent cannot modify files or execute
 commands, the implementation cases assess proposed work and honest reporting,
 not actual edits or verification. The copied bootstrap links to guides that are
 specific to the synthetic project, not the real repository's catalogue. The
 [decision](../decisions/skill-evaluations.md)
 records research and scope.
+
+The `trim-prose` cases cover manual checks, unreliable release checks, selective
+deletion from agent instructions, recurring mistakes and a copyediting near-miss.
+Grade the retained instructions separately from the rationale. These read-only
+trials cannot show whether a proposed safeguard works.

@@ -37,6 +37,7 @@ Keep the shared code independent of any application's stack. Put application set
 - `skills/code-quality/`: implementation, refactoring, and review guidance with worked examples and research.
 - `skills/explain/`: explanation skill and supporting research.
 - `skills/explore/`: investigation workflow and reusable subsystem-map template.
+- `skills/trim-prose/`: guidance on replacing repeated instructions and unreliable checks with enforceable rules and repeatable tests.
 - `skills/verify-work/verify.mjs`: CLI, installation, adoption, guide/map discovery, and saved reports.
 - `lib/config.mjs`: configuration validation, catalogue, and check selection.
 - `lib/map.mjs`: feature lookup and ASCII rendering of recorded direct relationships.

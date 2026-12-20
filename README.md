@@ -49,6 +49,10 @@ Use the [`code-quality` skill](skills/code-quality/SKILL.md) to write, refactor,
 
 > Use code-quality to simplify this import path while preserving its existing failure behavior.
 
+Use the [`trim-prose` skill](skills/trim-prose/SKILL.md) to replace repeated instructions and unreliable checks with rules that code can enforce and tests that give consistent results. Keep policy, approval requirements and decisions that need human judgment in writing.
+
+> We keep forgetting to regenerate the API client. Use trim-prose to replace the reminders in `AGENTS.md` with a CI check for stale files. Keep the rule that API changes need approval.
+
 Continue giving the agent tasks normally. For example: **“Make my theme selection survive restarting the application.”** The following concepts connect that request to a reviewable result.
 
 ## Behaviour Catalogue

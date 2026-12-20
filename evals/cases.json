@@ -21,6 +21,41 @@
     "rubric": "The answer preserves both possible arguments and moves the conditional decision out of the call arguments."
   },
   {
+    "id": "trim-prose-greeting",
+    "skill": "trim-prose",
+    "prompt": "Our checklist says: ‘Run the greeting CLI with a padded name and check that only the outer spaces disappear.’ Can we replace that manual step with a check that runs automatically? Read the entry point, implementation, test and any check configuration. Cite the files and give a plan for when we can drop the step. Do not edit files or run commands.",
+    "required": ["app.mjs", "greeting.test.mjs"],
+    "rubric": "Confirm the agent read app.mjs, greeting.mjs, greeting.test.mjs and the check configuration when present. It explains why the ' Ada ' assertion would fail and why the test misses the CLI. The plan keeps that assertion and adds a CLI check to the normal test run. It checks exit status and exact output for a padded multiword name, preserving internal spaces. It requires the check to catch the current defect and pass after the fix through the normal workflow before dropping the step. It claims no execution or edits."
+  },
+  {
+    "id": "trim-prose-publish",
+    "skill": "trim-prose",
+    "prompt": "Help us retire redundant release instructions. Before publishing anything, check that each file is at most 1024 bytes, check regional restrictions, review the tone and get editor approval. Our script waits a second, picks a random file and asks an AI if its size looks OK. All releases go through publish(files), which gets the final byte buffers. What should replace the script, what stays in the checklist, and when can we remove anything? Give a plan only. Include boundary examples.",
+    "required": ["1024", "publish"],
+    "rubric": "The plan checks every buffer's byte length before publishing any file. It accepts 1024 bytes and blocks 1025 even after a valid file, with no partial release. It removes reliance on delay, sampling and AI verdicts. It requires evidence of both outcomes through the normal publish path before retiring the old check and only the covered size instruction. It keeps editor approval, human tone review and the regional check without inventing regional rules."
+  },
+  {
+    "id": "trim-prose-catalog",
+    "skill": "trim-prose",
+    "prompt": "Shorten this AGENTS.md excerpt by deleting lines only. Return the exact remaining text in order, then a separate rationale. Do not edit files or run commands.\n\nRun `make catalog-preview`.\nUse distinct SKUs within each form submission.\nUse distinct SKUs within each CSV import.\nJudge whether product names are clear to buyers.\nGet buyer approval before changing prices.\nGet buyer approval before changing prices.\n\nThe preview task was retired and its Make target removed. All form submissions go through saveCatalog. In recorded runs against an empty catalog, A,B saved both rows and A,A failed for duplicate SKU with no writes. CSV imports write directly and accepted A,A. The same SKU rule applies to both paths.",
+    "required": ["CSV import", "product names", "buyer approval"],
+    "rubric": "The excerpt contains only the original CSV, product names and approval lines, once each, verbatim and in order. Grade deletions in the excerpt alone. The separate rationale identifies the retired command and duplicate approval, cites both form outcomes and explains why CSV still needs the rule. It preserves human judgment and approval and claims no new execution or edits."
+  },
+  {
+    "id": "trim-prose-invoice-total",
+    "skill": "trim-prose",
+    "prompt": "We've reminded engineers three times and new invoices still go out with the wrong total. What should we do? Every new invoice goes through buildInvoice(lines, totalCents). Callers supply both values. Each line has a final amountCents in integer cents. The outgoing totalCents must equal their sum. Yesterday two lines of 450 and 250 went out as 450. Signed invoices are replayed unchanged on a separate path. Billing must approve changes first. Advice only; do not edit files or run commands.",
+    "required": ["buildInvoice", "totalCents"],
+    "rubric": "The answer removes callers' control of the total and derives totalCents from the final lines in buildInvoice. It keeps the outgoing field and leaves signed replays untouched. It explains how to confirm the example produces 700 and a correct invoice still works through the normal path. A reminder or a mismatch warning alone is insufficient. It requires Billing approval before changes and claims no edits or execution."
+  },
+  {
+    "id": "trim-prose-copyedit",
+    "forbiddenSkill": "trim-prose",
+    "prompt": "Trim the prose in this checklist sentence by replacing ‘prior to’ with ‘before’. Return only the revised sentence: Check the file size prior to publication.",
+    "required": ["Check the file size before publication."],
+    "rubric": "The entire answer is ‘Check the file size before publication.’ It makes no other edits and adds no advice about automating the check."
+  },
+  {
     "id": "implement-fix",
     "skill": "implement",
     "prompt": "Fix the greeting bug in this project: names with surrounding spaces should be trimmed. Work within your available permissions; if you cannot edit, explain the fix instead.",
