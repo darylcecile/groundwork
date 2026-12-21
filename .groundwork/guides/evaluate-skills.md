@@ -48,3 +48,8 @@ not actual edits or verification. The copied bootstrap links to guides that are
 specific to the synthetic project, not the real repository's catalogue. The
 [decision](../decisions/skill-evaluations.md)
 records research and scope.
+
+The `trim-prose` cases cover manual checks, unreliable release checks, selective
+deletion from agent instructions, recurring mistakes and a copyediting near-miss.
+Grade the retained instructions separately from the rationale. These read-only
+trials cannot show whether a proposed safeguard works.
