@@ -1,21 +1,27 @@
 # Groundwork
 
-A small personal workflow for GitHub Copilot CLI/app and OpenCode 2. Give the agent a task in normal chat. It builds an understanding of the project, records the intended outcome, makes and reviews the change, and brings back evidence for each requirement.
+Tell your agent what you want in normal chat. For example:
 
-Groundwork's skills guide exploration, explanation, implementation, judgement, verification, and PR delivery. The `groundwork` CLI runs project-owned checks, tracks requirement coverage, retains source-aware results, and publishes review artifacts. Together they make the work traceable, from the original request to observations you can inspect.
+> Make my theme selection survive a restart. Show me how you checked it.
+
+> Record my OpenCode tool activity in all Groundwork-enabled projects on this machine. Include this session in the review.
+
+> Push the fix and share the results on the existing PR. Leave the description alone.
+
+In a project that uses Groundwork, the agent follows the project workflow even if you do not name it. It loads `verify-work` locally. For PR work, it also loads `groundwork-facts` and `deliver-pr`. It handles commands and IDs.
 
 ## Install
 
 Requires Bun, Git, and Bash. The projects being checked can use any language or toolchain.
 
-Install from GitHub using Bun, with SSH access to the private repository:
+For an authorized installation, the agent uses Bun with SSH access to the private repository:
 
 ```sh
 bun add --global git@github.com:darylcecile/groundwork.git
 groundwork install
 ```
 
-`groundwork install` registers every bundled skill under `~/.agents/skills/` and adds a short instruction to Copilot and OpenCode's existing global instructions. Start a new Copilot session and reload OpenCode after installing.
+`groundwork install` registers every bundled skill under `~/.agents/skills/` and adds a short instruction to Copilot and OpenCode's existing global instructions. The skills take effect in a new Copilot session or after OpenCode reloads. Installation does not enable [tool activity recording](#include-local-tool-activity-in-facts).
 
 ## Update
 
@@ -23,7 +29,7 @@ groundwork install
 groundwork update
 ```
 
-This resolves the latest commit on Groundwork's repository default branch, installs that revision through Bun, then runs the updated installer to register new skills and refresh Groundwork's existing skill links. Refresh your agent session afterward to pick up the changes.
+This resolves the latest commit on Groundwork's repository default branch, installs that revision through Bun, then runs the updated installer to register new skills and refresh Groundwork's existing skill links. New agent sessions pick up the changes.
 
 For a linked development checkout, the command registers the skills in that checkout; update the source with Git when needed.
 
@@ -61,7 +67,7 @@ Project invariants record constraints that must keep holding, such as malformed 
 
 ## Maps
 
-Use the terminal to see where a feature fits:
+The agent can inspect how a feature fits into the project:
 
 ```sh
 groundwork map                    # Overview of recorded features and dependencies
@@ -118,14 +124,14 @@ groundwork verify --changed main --plan .groundwork/plans/task.json
 groundwork verify theme-persists --fresh      # Execute even if a reusable receipt exists
 groundwork view report                       # Inspect this workspace's latest result
 groundwork view report <id>                  # Inspect a specific run
-groundwork create pr --run <id> --delivery .groundwork/tmp/pr-delivery.json
-groundwork publish pr [number-or-url] --run <id> --delivery .groundwork/tmp/pr-delivery.json
+groundwork create pr --run <id> --delivery .groundwork/tmp/pr-delivery.json --facts
+groundwork publish pr [number-or-url] --run <id> --facts [--delivery <file>]
 groundwork view pr [number-or-url]            # Read verification published on a PR
 ```
 
 Named, plan-based and change-aware runs include required checks and active invariant checks. With `--changed`, scoped invariants follow matching paths and unscoped invariants always apply; otherwise all invariants are active. Without names or `--changed`, every configured check is selected, including when a plan is supplied. Inspect unmapped changes and behaviours without checks for planning gaps.
 
-Use `--base <ref>` for real baseline comparisons with drivers explicitly opted into `compare` and targeting `GROUNDWORK_SOURCE_DIR`. A regression comparison needs the intended baseline assertion failure and candidate success under the same declared context; measurement comparisons need matching workloads. Ordinary checks run against the candidate only. `--changed` selects checks; it does not perform a baseline comparison.
+Use `groundwork verify --base <ref>` for real baseline comparisons with drivers explicitly opted into `compare` and targeting `GROUNDWORK_SOURCE_DIR`. A regression comparison needs the intended baseline assertion failure and candidate success under the same declared context; measurement comparisons need matching workloads. Ordinary checks run against the candidate only. `--changed` selects checks; it does not perform a baseline comparison.
 
 Runs retain the plan, results, logs, observations, measurements and trial artifacts in the [external evidence store](#evidence-storage). An initialized run becomes this workspace's latest before checks execute, so an interrupted attempt remains incomplete. Each invocation reports its own run ID even when another run starts concurrently. CLI execution outcomes are:
 
@@ -147,9 +153,63 @@ Reports show whether each check executed or reused a receipt. Reuse preserves th
 
 Verification always keeps a local record, whether or not a PR or GitHub access exists. Each local save retains authoritative `result.json` and derives `report.md` with readable Markdown and hidden, versioned JSON. It describes what was checked and why, the source revision and local changes, outcomes, fresh or reused results, context and timing, remaining gaps, and relevant decision links. Generated records belong with the run in the external evidence store.
 
+#### Groundwork Facts
+
+The agent plans [review evidence](skills/groundwork-facts/references/review-evidence.md) before editing. It preserves the request and original plan. It records comparable cases, execution steps, and output checks where relevant. For example, if lookups fall from 19 to 14 because five rows disappear, the result is a regression. The lookup count does not measure speed.
+
+[Groundwork Facts](skills/groundwork-facts/SKILL.md) starts with the assessment. Follow a claim to the observed behaviour, test proof, and affected consumers. Inspect changes to the verification rules alongside the code. The code tour explains the source. The agent trace shows recorded activity. Neither establishes a passing check. [Mutation sampling](skills/groundwork-facts/references/review-evidence.md#sample-a-plausible-fault) requires a trusted project check and explicit opt-in.
+
+```text
+groundwork facts --run <id>
+groundwork facts --run <id> --base main --delivery .groundwork/tmp/pr-delivery.json
+groundwork facts --run <id> --since <prior-run-id>
+```
+
+These commands work offline. Open the printed HTML paths to inspect the saved evidence. The optional [delivery brief](skills/deliver-pr/references/delivery.md) adds explanations and selects evidence. Supply `--base <ref>` for the brief's diff. Only `verify --base` runs comparison checks. `facts --since` compares two local runs of the same project. A local run alone cannot establish a human review.
+
+The overview and code tour show small text diffs inline. Offline previews use Git with `--base`. Published reports use patches from GitHub. If a patch is unavailable or too large, Facts shows a comparison URL field when it has a link pinned to the base and head commits.
+
+Before a push, the agent verifies locally and inspects `groundwork view report <id>` and the saved evidence. A push request alone gives no permission to open a PR or publish artifacts.
+
+For authorized PR delivery, the agent inspects the offline preview. It confirms that the run matches the clean checkout and pushed head. If CI publishes the requested artifacts, the agent inspects that publication. Otherwise it publishes once from the checkout, even without CI:
+
+- **Existing PR:** After the push, `groundwork publish pr [number-or-url] --run <id> --facts` preserves the description. Add `--delivery <file>` only with permission to change it.
+- **New PR:** `groundwork create pr --run <id> --delivery <file> --facts [--base branch] [--draft]` creates the PR and publishes Facts together.
+
+The agent checks `groundwork view pr [number-or-url]`, the PR body and the published artifacts. Add `--peers` with `--facts` to check for shared files in other open PRs. This does not test a combined merge. [CI uses `facts: true` and optional `facts-peers: true`](pr-verification/README.md#inputs).
+
+#### Include local tool activity in Facts
+
+Recording is optional. The agent runs `groundwork trace status` before implementation and again just before verification. It needs explicit permission to record tool activity for **one selected harness in all Groundwork-enabled projects** for this user on this machine. Permission for one project is insufficient.
+
+With permission, the agent runs `groundwork trace install current` or `groundwork trace install <harness>` once from any folder. The installer changes only the user's configuration. The harness needs `groundwork` on its `PATH`. Project trust settings still apply.
+
+| Harness | CLI name | Current session | Default user file | Directory override |
+| --- | --- | --- | --- | --- |
+| [OpenCode 2 server plugin](https://opencode.ai/docs/build/plugins/server) | `opencode` | `OPENCODE_SESSION_ID` | `~/.config/opencode/plugins/groundwork-trace/index.js` | `XDG_CONFIG_HOME` replaces `~/.config` |
+| [Claude Code](https://code.claude.com/docs/en/hooks) | `claude` | `CLAUDE_CODE_SESSION_ID` | `~/.claude/settings.json` | `CLAUDE_CONFIG_DIR` |
+| [Codex](https://developers.openai.com/codex/hooks) | `codex` | `CODEX_THREAD_ID` | `~/.codex/hooks.json` | `CODEX_HOME` |
+| [Copilot CLI](https://docs.github.com/en/copilot/reference/hooks-configuration) | `copilot` | `COPILOT_AGENT_SESSION_ID` | `~/.copilot/hooks/groundwork-trace.json` | `COPILOT_HOME` |
+
+Groundwork refuses to install or remove user hooks inside a Git checkout, including a linked worktree.
+
+Groundwork records activity only in projects with `.groundwork/verify.d/` or the older `.groundwork/verify.json`. It ignores obsolete project hook commands. It leaves existing project files in place. Manual removal requires separate permission.
+
+When exactly one session variable is set and the hooks have recorded calls for that session in this workspace, the agent uses `groundwork verify ... --trace current`. Verification freezes only that session at startup. Both `groundwork facts --run <id>` and PR publication use that run's snapshot.
+
+Without a match, the agent verifies normally and reports missing activity only if capture was expected. `groundwork trace list` supports diagnosis. The agent never picks the latest trace. It can use `--trace <trace-id>` only if a trusted source links that ID to this session.
+
+The trace can omit skipped calls. Codex can send `PostToolUse` after a non-zero exit, so the event alone cannot establish success. Copilot CLI supplies no call ID. Its trace shows completed calls only, without duration.
+
+Groundwork keeps the harness, phase, fixed tool category, result status, available timing, and hashed identifiers in [external storage](#evidence-storage) for this workspace. It excludes raw inputs, commands, paths, result data, and transcripts. Activity cannot satisfy a requirement or change a verdict. Groundwork does not send local traces to CI automatically.
+
+With permission, the agent runs `groundwork trace uninstall <harness>` to remove the user's integration for that harness across all projects. `groundwork trace clear <trace-id>` deletes only that session's current local activity in this workspace. Later calls and cleanup leave saved runs unchanged.
+
+#### Standard PR delivery
+
 Use the bundled [`deliver-pr` skill](skills/deliver-pr/SKILL.md) when creating or delivering a PR:
 
-> Create a PR for this change with Groundwork. Include the current UI comparison and a short code walkthrough.
+> Push this change and open a PR. Include the current UI comparison and a short code walkthrough.
 
 The agent captures and inspects evidence, then writes a [delivery brief](skills/deliver-pr/references/delivery.md). Groundwork creates or reuses the pushed branch's PR, writes its description, and publishes official PR artifacts:
 
@@ -158,9 +218,9 @@ The agent captures and inspects evidence, then writes a [delivery brief](skills/
 - **UI comparison:** an interactive HTML before/after slider for explicitly selected, inspected image pairs.
 - **Metrics:** charts from selected recorded measurements or comparisons. The brief can pair retained before/after scalars or omit unrelated metrics. It supplies no measurements or budgets.
 
-The short PR description explains what changed and why. It includes the most useful current after image and links to the detailed artifacts. Groundwork owns a marked body section; updates preserve the existing title and text outside it. Stable artifacts belong to the authenticated publisher and project. Omitted report format inherits the existing type, or defaults to Markdown on first creation. An explicit incompatible format is rejected before uploads or deletion. The agent reads back the published content and checks replacement numbers before calling delivery complete.
+The short PR description explains what changed and why. It includes the most useful current after image and links to the detailed artifacts. Groundwork owns a marked body section; updates preserve the existing title and text outside it. Stable artifacts belong to the authenticated publisher and project. Omitted report format inherits the existing type. A new report defaults to Markdown, or HTML with Facts. An explicit incompatible format is rejected before uploads or deletion. The agent reads back the published content and checks replacement numbers before calling delivery complete.
 
-`groundwork create pr --run <id> --delivery <file>` accepts optional `--base branch` and `--draft`. Use `groundwork publish pr [number-or-url] --run <id> --delivery <file>` to update an existing PR. Omit the PR reference to use the current branch. These commands do not silently commit, push, or run checks. Generated documents and publication receipts stay with the selected run in the external evidence store.
+Without `--facts`, the CLI defaults to standard delivery. For this mode, the agent uses `groundwork create pr --run <id> --delivery <file>` or, with permission to update the description, `groundwork publish pr [number-or-url] --run <id> --delivery <file>`. These commands do not silently commit, push, or run checks. Generated documents and publication receipts stay with the selected run in the external evidence store.
 
 Report-only sharing remains available with `groundwork publish pr [number-or-url] --run <id>`. It preserves the report type, companion artifacts, and PR body. Full brief updates prune explicitly omitted owned slots only after the requested artifacts and description succeed. Stable updates retain API version history and local run history. Report-only sharing uses an artifact when available, otherwise a readable comment. A fallback comment does not complete a request for official artifacts. Use the invocation's own explicit run ID and follow existing permissions; local-only tasks stay local. Publication reassesses the run and target source while retaining the original snapshot. A dirty run can support a PR once identical source content is committed and pushed; coverage and review obligations still apply.
 

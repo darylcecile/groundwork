@@ -10,6 +10,7 @@ Keep actual roles, permissions, policies, thresholds, and budgets in the project
 - State the starting state, real entry point, action, and observable expectation.
 - Find existing coverage before adding a driver, dependency, or test fixture.
 - Include required checks and the invariants active for the affected paths.
+- Check the diff for weaker rules. Keep the original obligation visible. Use the [review evidence guide](https://github.com/darylcecile/groundwork/blob/main/skills/groundwork-facts/references/review-evidence.md) for relevant specialist checks and optional driver fields.
 - Inspect unmapped changes and decide which existing journey covers them.
 - Choose the failures that could realistically break this change's contract.
 - Keep fixtures repeatable and use project-owned setup and cleanup commands.
@@ -150,7 +151,7 @@ Measure the affected operation with the project's benchmark or runtime instrumen
 - Separate setup from the measured operation and keep candidate and baseline comparable.
 - Repeat variable measurements enough to assess the claim; retain individual observations.
 - Distinguish an absolute limit from an allowed regression against the baseline.
-- Include correctness assertions so a faster but incomplete operation cannot pass.
+- Assert the returned IDs, content, and count as applicable. Link those checks to each measurement with `facts.conditions`. Report lost results even when the operation meets its budget.
 - Report only what was measured; one scoped benchmark does not establish whole-system speed.
 - Preserve structured measurements and traces, and explain unavailable or noisy comparisons.
 - Publish a chart only when these recorded measurements help explain the requested change. Preserve units, samples, and workload context. Check runtime is not product performance.

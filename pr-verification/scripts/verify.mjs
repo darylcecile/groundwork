@@ -3,17 +3,21 @@ import { appendFileSync, cpSync, mkdirSync, readFileSync,
   readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { catalogue, catalogueIssues, hasConfig, loadConfig, parseConfig, selectChecks } from "../../lib/config.mjs";
+import { factsCatalogue } from "../../lib/facts-catalogue.mjs";
 import { groundworkPath } from "../../lib/layout.mjs";
 import { prepareProject } from "../../lib/migration.mjs";
-import { assess, ensure, readJSON, refreshEvidence, safePath, validatePlan, withInvariants, within, writeJSON } from "../../lib/model.mjs";
+import { assess, capture, ensure, readJSON, refreshEvidence, safePath, validatePlan, withInvariants, within, writeJSON } from "../../lib/model.mjs";
 import { renderRecord } from "../../lib/report.mjs";
 import { changedFiles, executeCommand, git, runChecks, source } from "../../lib/runner.mjs";
 import { prepareEvidenceStore } from "../../lib/store.mjs";
+import { phaseLog, toolEvents } from "./agent-trace.mjs";
 import { inspectAgent, makePRRecord, verdict, verificationFrontier } from "./report.mjs";
 
 const repository = resolve(process.env.PR_VERIFY_REPOSITORY || process.cwd());
 const projectDirectory = resolve(repository, process.env.PR_VERIFY_DIRECTORY || ".");
 const id = `pr-${randomUUID()}`;
+const facts = process.env.PR_VERIFY_FACTS === "true";
+const trace = [];
 let output;
 let initialized = false;
 const pending = log => ({ status: "inconclusive", exitCode: null, durationMs: 0, log });
@@ -35,21 +39,37 @@ function save() {
   result.status = verdict(result);
   if (!result.finishedAt && result.status === "passed") result.status = "inconclusive";
   writeJSON(join(output, "result.json"), result);
-  writeFileSync(join(output, "report.md"), renderRecord(makePRRecord(result)));
-  const compact = { ...result, verification: { ...result.verification,
-    checks: makePRRecord(result).checks } };
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `result=${JSON.stringify(compact)}\n`);
+  const record = makePRRecord(result);
+  writeFileSync(join(output, "report.md"), renderRecord(record));
+  if (!process.env.GITHUB_OUTPUT) return;
+  // Facts publication requires the downloaded result. Keep the job output small.
+  for (const check of record.checks) {
+    for (const trial of [...(check.trials || []), ...(check.baseline || [])]) {
+      delete trial.facts;
+      delete trial.result;
+    }
+  }
+  const compact = { ...result, factsCatalogue: undefined, verification: { ...result.verification, checks: record.checks } };
+  appendFileSync(process.env.GITHUB_OUTPUT, `result=${JSON.stringify(compact)}\n`);
 }
 
 async function agent(phase, prompt, cwd) {
   console.log(`\nStarting ${phase}`);
-  return executeCommand({ command: "copilot", args: [
-    "--prompt", prompt, "--silent", "--no-ask-user", "--allow-all-tools", "--allow-all-urls",
+  const events = facts ? toolEvents(phase) : null;
+  const flags = facts ? ["--output-format", "json"] : ["--silent", "--share", join(output, `${phase}-session.md`)];
+  const execution = await executeCommand({ command: "copilot", args: [
+    "--prompt", prompt, ...flags, "--no-ask-user", "--allow-all-tools", "--allow-all-urls",
     "--add-dir", output, "--disable-builtin-mcps", "--no-auto-update",
-    "--secret-env-vars=COPILOT_GITHUB_TOKEN", "--share", join(output, `${phase}-session.md`),
-  ], cwd, directory: output, log: `${phase}.log`, phase: "tool",
+    "--secret-env-vars=COPILOT_GITHUB_TOKEN",
+  ], cwd, directory: output, log: `${phase}.log`, phase: "tool", onPrivateStdoutLine: events?.line,
   env: { ...process.env, GITHUB_OUTPUT: "", PR_VERIFY_OUTPUT: output, GROUNDWORK_AGENT_PHASE: phase,
     GROUNDWORK_PLAN: join(output, "plan.json"), GROUNDWORK_EVIDENCE_DIR: join(output, "agent") } });
+  if (!events) return execution;
+  const steps = events.trace();
+  trace.push(...steps);
+  const { log, reason } = phaseLog(phase, steps, execution);
+  writeFileSync(join(output, execution.log), log);
+  return { ...execution, reason, logHash: capture(output, execution.log).sha256 };
 }
 
 try {
@@ -103,6 +123,7 @@ try {
       [configuredName]: { command: commands.checks, expect: "The configured project verification commands pass" },
     } }).checks[configuredName];
   }
+  result.factsCatalogue = factsCatalogue(config);
   const suggested = selectChecks(config, { changedPaths: changes });
   const contextPath = join(output, "context.json");
   const context = {
@@ -201,7 +222,9 @@ try {
     try { Object.assign(result.agent, inspectAgent(join(output, "agent.json"), output)); }
     catch (error) { result.agent.gaps.push(`The agent report is unavailable or invalid: ${error.message}`); }
   } else if (result.agent.execution.status !== "passed" && !result.agent.gaps.length) {
-    result.agent.gaps.push("The agent did not finish successfully; inspect agent.log.");
+    const gap = facts ? result.agent.execution.reason || "The verification agent did not start. Check the verification plan."
+      : "The agent did not finish successfully; inspect agent.log.";
+    result.agent.gaps.push(gap);
   }
   if (plan) {
     let currentPlan;
@@ -218,6 +241,10 @@ try {
   result.verification = assess({ plan, ...retained,
     problems: [...result.problems, ...result.agent.gaps], context: context.environment });
   result.finishedAt = new Date().toISOString();
+  if (facts) {
+    try { writeJSON(join(output, "agent-trace.json"), { runId: id, trace }); }
+    catch { console.warn("Could not save tool activity for Groundwork Facts."); }
+  }
   if (process.env.PR_VERIFY_DELIVERY) {
     try {
       ensure(safePath(process.env.PR_VERIFY_DELIVERY), "The delivery brief must be a project-relative JSON file.");

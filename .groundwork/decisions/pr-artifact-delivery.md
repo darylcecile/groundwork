@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-15
+- **Extension:** [Groundwork Facts](groundwork-facts.md) adds opt-in HTML reports with a separate first-report default and independent CI authorization. The original decision follows.
 - **Supersedes:** the remote per-run artifact naming and minimal PR-delivery policy in [Local-first verification records](local-first-verification.md). Its frozen local record, evidence, assessment, and receipt boundaries remain in force.
 
 ## Decision
